@@ -79,6 +79,19 @@ if [ -d "${SCRIPT_DIR}/global/gemini/config/workflows" ]; then
   echo "   ✓ Installed global workflows"
 fi
 
+if [ -d "${SCRIPT_DIR}/global/gemini/config/plugins" ]; then
+  mkdir -p "${HOME}/.gemini/config/plugins"
+  for plugin_dir in "${SCRIPT_DIR}/global/gemini/config/plugins"/*; do
+    if [ -d "$plugin_dir" ]; then
+      plugin=$(basename "$plugin_dir")
+      mkdir -p "${HOME}/.gemini/config/plugins/${plugin}"
+      cp -rf "${plugin_dir}/"* "${HOME}/.gemini/config/plugins/${plugin}/"
+      chmod +x "${HOME}/.gemini/config/plugins/${plugin}/bin/"* 2>/dev/null || true
+      echo "   ✓ Installed plugin: ${plugin}"
+    fi
+  done
+fi
+
 # 3. Global OpenCode Configuration
 echo ""
 echo "⚙️ 3. Configuring OpenCode..."

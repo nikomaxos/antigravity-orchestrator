@@ -122,6 +122,19 @@ if [ -d "${REPO_DIR}/global/gemini/config/workflows" ]; then
   cp -r "${REPO_DIR}/global/gemini/config/workflows/"* "${CONFIG_DIR}/global_workflows/" 2>/dev/null || true
 fi
 
+# Sync global Antigravity plugins dynamically
+if [ -d "${REPO_DIR}/global/gemini/config/plugins" ]; then
+  mkdir -p "${CONFIG_DIR}/plugins"
+  for plugin_dir in "${REPO_DIR}/global/gemini/config/plugins"/*; do
+    if [ -d "$plugin_dir" ]; then
+      plugin=$(basename "$plugin_dir")
+      mkdir -p "${CONFIG_DIR}/plugins/${plugin}"
+      cp -rf "${plugin_dir}/"* "${CONFIG_DIR}/plugins/${plugin}/" 2>/dev/null || true
+      chmod +x "${CONFIG_DIR}/plugins/${plugin}/bin/"* 2>/dev/null || true
+    fi
+  done
+fi
+
 # Sync helper binaries & fleet daemon/MCP scripts
 if [ -d "${REPO_DIR}/bin" ]; then
   mkdir -p "${USER_HOME}/.local/bin"

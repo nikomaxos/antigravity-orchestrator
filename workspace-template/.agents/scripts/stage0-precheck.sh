@@ -28,8 +28,9 @@ fi
 set -- "${ARGS[@]+"${ARGS[@]}"}"
 
 export PATH="/home/nick/.opencode/bin:/home/nick/.local/bin:${PATH}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=codex-lib.sh
-source "/home/nick/Development/messaging-agent/.agents/scripts/codex-lib.sh"
+source "${SCRIPT_DIR}/codex-lib.sh"
 cd "$CODEX_REPO_ROOT"
 
 DIFF=""

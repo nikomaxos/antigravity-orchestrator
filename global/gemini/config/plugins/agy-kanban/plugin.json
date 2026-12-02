@@ -1,0 +1,12 @@
+{
+  "name": "agy-kanban",
+  "displayName": "AGY Kanban",
+  "version": "1.0.0",
+  "description": "Native Kanban & Product Owner portal synced across DevBox & fleet with 1-click Antigravity dispatch, Auto-Pilot queue, and Chat Auto-Capture.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Άνοιξε το AGY Kanban board",
+    "Δείξε μου τι έχουμε σε εξέλιξη και τι είναι To-Do στο messaging-agent",
+    "Πρόσθεσε αυτή την ιδέα στο Kanban Ideas"
+  ]
+}

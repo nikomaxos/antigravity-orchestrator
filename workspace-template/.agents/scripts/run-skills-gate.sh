@@ -70,7 +70,7 @@ if [ -n "$SKILL_FILES_MODIFIED" ]; then
   MODIFIED_JSON=$(echo "$SKILL_FILES_MODIFIED" | jq -R . | jq -s -c .)
 fi
 
-CURRENT_HEAD=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
+CURRENT_HEAD=$(git rev-parse --verify -q HEAD 2>/dev/null || echo "unknown")
 CODE_HASH=$(codex_code_worktree_hash)
 
 echo "🔍 Skills Gate: status=${STATUS}, evaluated=${ARRAY_LEN} skill(s)"

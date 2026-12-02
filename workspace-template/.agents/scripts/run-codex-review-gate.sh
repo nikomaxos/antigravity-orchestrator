@@ -24,8 +24,9 @@ unset CODEX_BIN CODEX_HOME CODEX_REVIEW_MODEL CODEX_REVIEW_EFFORT CODEX_TIMEOUT_
 export HOME="/home/nick"
 export PATH="/home/nick/.local/bin:/home/nick/.opencode/bin:/home/nick/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=codex-lib.sh
-source "/home/nick/Development/messaging-agent/.agents/scripts/codex-lib.sh"
+source "${SCRIPT_DIR}/codex-lib.sh"
 SIGN_SCRIPT="${CODEX_SCRIPTS_DIR}/sign-gate.sh"
 
 cd "$CODEX_REPO_ROOT"
@@ -41,7 +42,7 @@ case "${1:-}" in
   *) echo "Unknown argument: $1" >&2; exit 3 ;;
 esac
 
-HEAD_SHA=$(git rev-parse HEAD)
+HEAD_SHA=$(git rev-parse --verify -q HEAD 2>/dev/null || echo "unknown")
 FP=$(codex_staged_fingerprint)
 TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 STAGED_FILES_JSON=$(codex_staged_files | jq -R -s -c 'split("\n") | map(select(length>0))')
@@ -155,9 +156,9 @@ else
 
   # Build canonical full or R1-compact prompt
   {
+    echo "# ROLE"
+    echo "You are an independent senior code & security reviewer for the \`$(basename "$CODEX_REPO_ROOT")\` platform."
     cat <<'EOF'
-# ROLE
-You are an independent senior code & security reviewer for the `messaging-agent` platform.
 Another AI agent (Antigravity) wrote the STAGED change below. Find real defects BEFORE commit.
 CRITICAL: You run in a strictly READ-ONLY sandbox. Do NOT write, modify, create, or touch any files!
 Any file mutation causes an automatic INTEGRITY_VIOLATION. Only run minimal targeted read-only

@@ -143,6 +143,18 @@ if (Test-Path $srcWorkflows) {
     Copy-Item -Path "$srcWorkflows\*" -Destination $destGlobalWorkflows -Recurse -Force
 }
 
+# Sync global Antigravity plugins dynamically
+$srcPlugins = Join-Path $repoDir "global\gemini\config\plugins"
+if (Test-Path $srcPlugins) {
+    $pluginsBaseDir = Join-Path $configDir "plugins"
+    New-Item -ItemType Directory -Path $pluginsBaseDir -Force | Out-Null
+    Get-ChildItem -Path $srcPlugins -Directory | ForEach-Object {
+        $destPlugin = Join-Path $pluginsBaseDir $_.Name
+        New-Item -ItemType Directory -Path $destPlugin -Force | Out-Null
+        Copy-Item -Path "$($_.FullName)\*" -Destination $destPlugin -Recurse -Force
+    }
+}
+
 # Sync helper binaries & fleet daemon/MCP scripts
 $localBin = Join-Path $userHome ".local\bin"
 New-Item -ItemType Directory -Path $localBin -Force | Out-Null

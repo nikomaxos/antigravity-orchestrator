@@ -40,7 +40,7 @@ if [ -z "$CODE_CHANGED" ]; then
   exit 0
 fi
 
-CURRENT_HEAD_NOW=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
+CURRENT_HEAD_NOW=$(git rev-parse --verify -q HEAD 2>/dev/null || echo "unknown")
 if [ -f "${REPO_ROOT}/.agents/scripts/codex-lib.sh" ]; then
   # shellcheck source=codex-lib.sh
   source "${REPO_ROOT}/.agents/scripts/codex-lib.sh"

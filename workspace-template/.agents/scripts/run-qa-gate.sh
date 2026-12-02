@@ -19,7 +19,7 @@ source "${SCRIPT_DIR}/codex-lib.sh"
 
 cd "$REPO_ROOT"
 
-HEAD=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
+HEAD=$(git rev-parse --verify -q HEAD 2>/dev/null || echo "unknown")
 WORKTREE=$(codex_code_worktree_hash)
 TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 

@@ -18,7 +18,11 @@
 # Every external CLI invocation verifies `before_fp == after_fp` on the worktree!
 # =============================================================================
 
-CODEX_REPO_ROOT="/home/nick/Development/messaging-agent"
+_CODEX_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CODEX_REPO_ROOT="$(git -C "$_CODEX_LIB_DIR" rev-parse --show-toplevel 2>/dev/null || (cd "${_CODEX_LIB_DIR}/../.." && pwd))"
+if command -v cygpath >/dev/null 2>&1; then
+  CODEX_REPO_ROOT="$(cygpath -m "$CODEX_REPO_ROOT" 2>/dev/null || echo "$CODEX_REPO_ROOT")"
+fi
 CODEX_REPORT_DIR="${CODEX_REPO_ROOT}/.agent-reports/codex"
 CODEX_USAGE_LOG="${CODEX_REPORT_DIR}/usage.log"
 CODEX_SCRIPTS_DIR="${CODEX_REPO_ROOT}/.agents/scripts"
@@ -208,6 +212,7 @@ CODEX_EXCLUDES=(
   ":(exclude).last-staging-deploy"
   ":(exclude)*.md"
   ":(exclude)platform-docs"
+  ":(exclude)docs"
 )
 
 # Shared non-code exclusions for QA/Regression/Skills worktree hashes
@@ -218,6 +223,7 @@ NON_CODE_WORKTREE_EXCLUDES=(
   ":(exclude)*.md"
   ":(exclude).agents/skills"
   ":(exclude)platform-docs"
+  ":(exclude)docs"
 )
 
 # Run results (populated by codex_run / codex_run_resume / claude_run / opencode_run)
@@ -829,8 +835,8 @@ codex_build_compact_ui_context() {
 }
 
 codex_repo_state() {
-  echo "HEAD: $(git -C "$CODEX_REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
-  echo "Branch: $(git -C "$CODEX_REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+  echo "HEAD: $(git -C "$CODEX_REPO_ROOT" rev-parse --verify -q HEAD 2>/dev/null || echo unknown)"
+  echo "Branch: $(git -C "$CODEX_REPO_ROOT" symbolic-ref --short HEAD 2>/dev/null || echo unknown)"
   echo "git status --short:"
   git -C "$CODEX_REPO_ROOT" status --short 2>/dev/null | head -100 || true
 }

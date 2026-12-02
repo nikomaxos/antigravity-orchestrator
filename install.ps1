@@ -105,6 +105,19 @@ if (Test-Path $srcWorkflowsDir) {
     Write-Host "   ✓ Installed global workflows" -ForegroundColor Green
 }
 
+$srcPluginsDir = Join-Path $scriptDir "global\gemini\config\plugins"
+if (Test-Path $srcPluginsDir) {
+    $pluginsBaseDir = Join-Path $geminiConfigDir "plugins"
+    New-Item -ItemType Directory -Path $pluginsBaseDir -Force | Out-Null
+    Get-ChildItem -Path $srcPluginsDir -Directory | ForEach-Object {
+        $pName = $_.Name
+        $destPlugin = Join-Path $pluginsBaseDir $pName
+        New-Item -ItemType Directory -Path $destPlugin -Force | Out-Null
+        Copy-Item -Path "$($_.FullName)\*" -Destination $destPlugin -Recurse -Force
+        Write-Host "   ✓ Installed plugin: $pName" -ForegroundColor Green
+    }
+}
+
 # -----------------------------------------------------------------------------
 # 3. Global OpenCode Configuration
 # -----------------------------------------------------------------------------

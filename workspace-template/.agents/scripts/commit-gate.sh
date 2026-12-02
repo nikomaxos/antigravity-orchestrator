@@ -236,13 +236,13 @@ if [ -f "${REPO_ROOT}/.agents/scripts/codex-lib.sh" ]; then
 else
   CURRENT_WORKTREE=$(git diff HEAD -- . ":(exclude).agent-state" ":(exclude)*.md" ":(exclude).agents/skills" 2>/dev/null | md5sum | awk '{print $1}')
 fi
-CURRENT_HEAD=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
+CURRENT_HEAD=$(git rev-parse --verify -q HEAD 2>/dev/null || echo "unknown")
 
 IS_PUSH_ONLY=0
 if echo "$COMMAND_LINE" | grep -iqE 'git[[:space:]]+push' && ! echo "$COMMAND_LINE" | grep -iqE 'git[[:space:]]+commit'; then
   IS_PUSH_ONLY=1
 fi
-PARENT_HEAD=$(git rev-parse HEAD~1 2>/dev/null || echo "none")
+PARENT_HEAD=$(git rev-parse --verify -q HEAD~1 2>/dev/null || echo "none")
 EMPTY_MD5="d41d8cd98f00b204e9800998ecf8427e"
 
 is_gate_fresh() {

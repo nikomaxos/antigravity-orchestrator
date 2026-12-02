@@ -35,3 +35,7 @@
     - **`T3`**: `--tier backend` -> **Pool B (`Codex gpt-6.1-sol high / astra`)** -> **Pool C (`Claude Sonnet 5.5 high`)**.
     - **`T4`**: `--tier deep` -> **Pool B (`Codex gpt-6-astra xhigh / sol`)** -> **Pool C (`Claude Opus 5.5 high / Sonnet 5.5 high`)**.
   - Χειροκίνητη επαναφορά: `bash .agents/scripts/gemini-quota-mode.sh --set-normal 100`.
+
+### 📌 AGY KANBAN AUTO-CAPTURE (Chat ↔ Board)
+- **Αυτόματη Καταγραφή Features/Bugfixes/Ιδεών**: Όταν ο χρήστης ζητά υλοποίηση feature, bugfix ή αναφέρει μια ιδέα στο chat (ΟΧΙ σε απλές read-only ερωτήσεις), κάλεσε σιωπηλά το `agy-kanban` MCP (`kanban_upsert_from_chat` στην αρχή με `status: "in_progress"` και `conversationId`, `kanban_capture_idea` για παράπλευρες ιδέες στο `ideas`).
+- **Εμφάνιση & Ολοκλήρωση**: Εμφάνισε 1 διακριτική γραμμή επιβεβαίωσης (π.χ. `📌 MA-14 · In Progress`). Στο τέλος της υλοποίησης/commit, ενημέρωσε την κάρτα (`kanban_update_card`) με `implementationSummary`, `gitCommits` και `status: "in_review"` (για `MA`/`SMPP`) ή `"done"` (για τα υπόλοιπα). Δες `~/.gemini/config/skills/agy-kanban/SKILL.md`.

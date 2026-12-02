@@ -241,9 +241,14 @@ if [ "$TOOL_NAME" = "run_command" ]; then
         echo '{"decision": "deny", "reason": "🛡️ BLOCKED: --force-write is forbidden in this Single-Writer workspace."}'
         exit 0
       fi
+      __WS_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+      if command -v cygpath >/dev/null 2>&1; then
+        __WS_ROOT="$(cygpath -m "$__WS_ROOT" 2>/dev/null || echo "$__WS_ROOT")"
+      fi
+      __WS_ROOT_RE="$(printf '%s' "$__WS_ROOT" | sed 's/[.[\\^$*+?(){}|]/\\&/g')"
       if echo "$__C" | grep -qE -- '(-C|--cd|--workdir)[[:space:]=]+' && \
-         ! echo "$__C" | grep -qE -- '(-C|--cd|--workdir)[[:space:]=]+"?(/home/nick/Development/messaging-agent/?|\.)"?([[:space:]]|$)'; then
-        echo '{"decision": "deny", "reason": "🛡️ BLOCKED: Orchestrator wrappers invoked from this workspace must target /home/nick/Development/messaging-agent so Single-Writer read-only protection stays active."}'
+         ! echo "$__C" | grep -qE -- "(-C|--cd|--workdir)[[:space:]=]+\"?(${__WS_ROOT_RE}/?|\\.)\"?([[:space:]]|\$)"; then
+        jq -n -c --arg r "🛡️ BLOCKED: Orchestrator wrappers invoked from this workspace must target ${__WS_ROOT} so Single-Writer read-only protection stays active." '{decision: "deny", reason: $r}'
         exit 0
       fi
     fi

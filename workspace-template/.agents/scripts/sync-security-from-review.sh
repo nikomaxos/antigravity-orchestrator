@@ -56,7 +56,7 @@ if ! curl -sf "http://127.0.0.1:18099/api/gatekeeper/verify-file?gate=codex-revi
   exit 2
 fi
 
-PARENT_HEAD=$(git rev-parse HEAD~1 2>/dev/null || echo "")
+PARENT_HEAD=$(git rev-parse --verify -q HEAD~1 2>/dev/null || echo "")
 COMMITTED_FP=$(git diff HEAD~1 HEAD --no-color --no-ext-diff -- . "${CODEX_EXCLUDES[@]}" 2>/dev/null | sha256sum | awk '{print $1}')
 CR_HEAD=$(jq -r '.head // ""' "$CODEX_REVIEW_STATE")
 CR_FP=$(jq -r '.staged_fingerprint // ""' "$CODEX_REVIEW_STATE")

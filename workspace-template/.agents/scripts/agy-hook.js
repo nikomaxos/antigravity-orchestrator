@@ -1454,6 +1454,7 @@ const CODEX_EXCLUDES = [
   ':(exclude).last-staging-deploy',
   ':(exclude)*.md',
   ':(exclude)platform-docs',
+  ':(exclude)docs',
 ];
 function gitRawBuffer(repoRoot, args) {
   const wsUnix = repoRoot.replace(/\\/g, '/');

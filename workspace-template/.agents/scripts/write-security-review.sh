@@ -32,7 +32,7 @@ if [ "$OWASP_COUNT" -lt 3 ]; then
   exit 1
 fi
 
-HEAD=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "unknown")
+HEAD=$(git -C "$REPO_ROOT" rev-parse --verify -q HEAD 2>/dev/null || echo "unknown")
 TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 cat > "${STATE_DIR}/security.json" << EOF
