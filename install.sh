@@ -81,11 +81,30 @@ fi
 
 if [ -d "${SCRIPT_DIR}/global/gemini/config/plugins" ]; then
   mkdir -p "${HOME}/.gemini/config/plugins"
+  OS_KERNEL="$(uname -s 2>/dev/null || echo "")"
+  USE_GNU_REMOVE_DEST=0
+  if cp --version >/dev/null 2>&1; then
+    USE_GNU_REMOVE_DEST=1
+  fi
   for plugin_dir in "${SCRIPT_DIR}/global/gemini/config/plugins"/*; do
     if [ -d "$plugin_dir" ]; then
       plugin=$(basename "$plugin_dir")
+      if [ -f "${plugin_dir}/.linux-only" ] && [ "$OS_KERNEL" != "Linux" ]; then
+        echo "   ↷ Skipped Linux-only plugin '${plugin}' on ${OS_KERNEL:-unknown}"
+        continue
+      fi
       mkdir -p "${HOME}/.gemini/config/plugins/${plugin}"
-      cp -rf "${plugin_dir}/"* "${HOME}/.gemini/config/plugins/${plugin}/"
+      if [ "$USE_GNU_REMOVE_DEST" -eq 1 ]; then
+        cp -rf --remove-destination "${plugin_dir}/"* "${HOME}/.gemini/config/plugins/${plugin}/"
+        if [ -f "${plugin_dir}/.linux-only" ]; then
+          cp -f --remove-destination "${plugin_dir}/.linux-only" "${HOME}/.gemini/config/plugins/${plugin}/.linux-only"
+        fi
+      else
+        cp -rf "${plugin_dir}/"* "${HOME}/.gemini/config/plugins/${plugin}/"
+        if [ -f "${plugin_dir}/.linux-only" ]; then
+          cp -f "${plugin_dir}/.linux-only" "${HOME}/.gemini/config/plugins/${plugin}/.linux-only"
+        fi
+      fi
       chmod +x "${HOME}/.gemini/config/plugins/${plugin}/bin/"* 2>/dev/null || true
       echo "   ✓ Installed plugin: ${plugin}"
     fi

@@ -125,14 +125,83 @@ fi
 # Sync global Antigravity plugins dynamically
 if [ -d "${REPO_DIR}/global/gemini/config/plugins" ]; then
   mkdir -p "${CONFIG_DIR}/plugins"
+  OS_KERNEL="$(uname -s 2>/dev/null || echo "")"
+  USE_GNU_REMOVE_DEST=0
+  if cp --version >/dev/null 2>&1; then
+    USE_GNU_REMOVE_DEST=1
+  fi
   for plugin_dir in "${REPO_DIR}/global/gemini/config/plugins"/*; do
     if [ -d "$plugin_dir" ]; then
       plugin=$(basename "$plugin_dir")
+      if [ -f "${plugin_dir}/.linux-only" ] && [ "$OS_KERNEL" != "Linux" ]; then
+        log "   -> Skipping Linux-only plugin '${plugin}' on ${OS_KERNEL:-unknown}"
+        continue
+      fi
       mkdir -p "${CONFIG_DIR}/plugins/${plugin}"
-      cp -rf "${plugin_dir}/"* "${CONFIG_DIR}/plugins/${plugin}/" 2>/dev/null || true
+      if [ "$USE_GNU_REMOVE_DEST" -eq 1 ]; then
+        cp -rf --remove-destination "${plugin_dir}/"* "${CONFIG_DIR}/plugins/${plugin}/" 2>/dev/null || true
+        if [ -f "${plugin_dir}/.linux-only" ]; then
+          cp -f --remove-destination "${plugin_dir}/.linux-only" "${CONFIG_DIR}/plugins/${plugin}/.linux-only" 2>/dev/null || true
+        fi
+      else
+        cp -rf "${plugin_dir}/"* "${CONFIG_DIR}/plugins/${plugin}/" 2>/dev/null || true
+        if [ -f "${plugin_dir}/.linux-only" ]; then
+          cp -f "${plugin_dir}/.linux-only" "${CONFIG_DIR}/plugins/${plugin}/.linux-only" 2>/dev/null || true
+        fi
+      fi
       chmod +x "${CONFIG_DIR}/plugins/${plugin}/bin/"* 2>/dev/null || true
     fi
   done
+
+  # Hot-reload active Antigravity plugin MCP servers so updated binaries/UI load immediately
+  if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ] && command -v curl >/dev/null 2>&1; then
+    RELOADED_MCPS=0
+    FAILED_MCPS=0
+    for plug_dir in "${CONFIG_DIR}/plugins"/*; do
+      [ -d "$plug_dir" ] || continue
+      plug_name=$(basename "$plug_dir")
+      if [ -f "${plug_dir}/.linux-only" ] && [ "$OS_KERNEL" != "Linux" ]; then
+        continue
+      fi
+      mcp_cfg="${plug_dir}/mcp_config.json"
+      [ -f "$mcp_cfg" ] || continue
+      if command -v jq >/dev/null 2>&1; then
+        srv_keys=$(jq -r '.mcpServers // {} | keys[]' "$mcp_cfg" 2>/dev/null || true)
+      else
+        srv_keys="$plug_name"
+      fi
+      while IFS= read -r srv_key; do
+        [ -z "$srv_key" ] && continue
+        full_srv="${plug_name}_${srv_key}"
+        if command -v jq >/dev/null 2>&1; then
+          payload=$(jq -nc --arg s "$full_srv" '{serverName: $s}')
+        else
+          case "$full_srv" in
+            *[!A-Za-z0-9_.-]*)
+              FAILED_MCPS=$((FAILED_MCPS + 1))
+              continue
+              ;;
+          esac
+          payload="{\"serverName\":\"${full_srv}\"}"
+        fi
+        if printf 'x-codeium-csrf-token: %s\n' "${ANTIGRAVITY_CSRF_TOKEN}" | \
+          curl -sf -m 3 -H "Content-Type: application/json" -H @- -d "$payload" \
+          "http://${ANTIGRAVITY_LS_ADDRESS}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" >/dev/null 2>&1; then
+          RELOADED_MCPS=$((RELOADED_MCPS + 1))
+        else
+          FAILED_MCPS=$((FAILED_MCPS + 1))
+        fi
+      done <<< "$srv_keys"
+    done
+    if [ "$RELOADED_MCPS" -gt 0 ]; then
+      log "   -> Hot-reloaded ${RELOADED_MCPS} MCP plugin server(s) via RefreshMcpServers"
+    fi
+    if [ "$FAILED_MCPS" -gt 0 ]; then
+      log "   -> ⚠️ Warning: Failed to hot-reload ${FAILED_MCPS} MCP plugin server(s) via RefreshMcpServers"
+    fi
+  else
+    log "   -> Tip: Outside Antigravity session (or missing LS token); refresh/restart active MCP servers to load new plugin binaries."
+  fi
 fi
 
 # Sync helper binaries & fleet daemon/MCP scripts

@@ -46,15 +46,19 @@ Detect the OS using `<user_information>` or by running a fast detection check:
    git -C "$REPO" pull --ff-only 2>/dev/null || (git -C "$REPO" fetch origin main && git -C "$REPO" merge --ff-only origin/main) || true
    NEW_SHA=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo "$OLD_SHA")
    ```
-4. Run the architecture synchronizer, passing current workspace to register and sync:
+4. Run the architecture synchronizer, passing current workspace to register and sync (automatically replaces plugin binaries safely and hot-reloads active plugin MCP servers when `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN` are present):
    ```bash
    bash "$REPO/bin/agy-arch-sync" --workspace "$PWD"
    ```
-5. Check Gatekeeper daemon health:
+5. Verify Language Server readiness and ensure `agy-arch-sync` reported `Hot-reloaded` (if `agy-arch-sync` ran outside an LS session or warned on a server, hot-reload safely without leaking tokens in `argv` via `-H @-`):
+   ```bash
+   curl -sf -m 2 "http://${ANTIGRAVITY_LS_ADDRESS:-127.0.0.1:5387}/healthz" >/dev/null 2>&1 && echo "LS: Healthy" || true
+   ```
+6. Check Gatekeeper daemon health:
    ```bash
    curl -s -m 2 http://127.0.0.1:18099/api/gatekeeper/health || true
    ```
-6. Check current model routing version:
+7. Check current model routing version:
    ```bash
    jq -r '{schema_version, updated_at}' ~/.gemini/config/model-routing.json 2>/dev/null || cat ~/.gemini/config/model-routing.json
    ```
@@ -82,7 +86,7 @@ Detect the OS using `<user_information>` or by running a fast detection check:
 
 ### Step 3: Return Structured Summary in Greek (Ελληνικά)
 
-Always respond to the user in Greek with a structured status table:
+Always respond to the user in Greek with a structured status table (and remind the user to click **Ανανέωση** or close/reopen any already-open side-pane MCP plugin tab if it was open before the hot-reload):
 
 ```markdown
 ### 🔄 Συγχρονισμός Αρχιτεκτονικής Antigravity Ολοκληρώθηκε
@@ -92,6 +96,7 @@ Always respond to the user in Greek with a structured status table:
 | 🖥️ **Λειτουργικό Σύστημα** | `Linux` / `Windows` |
 | 🔄 **Έκδοση Orchestrator (Git)** | `<old_sha> -> <new_sha>` (ή `Ήδη ενημερωμένο στο <sha>`) |
 | 🎛️ **Μητρώο Μοντέλων** | `schema_version: 2026.11.7` (`updated_at: ...`) |
+| 🔌 **MCP Plugins** | `agy-logos` / `agy-kanban` (Hot-Reload via `RefreshMcpServers`) |
 | 📁 **Συγχρονισμένο Workspace** | `<τρέχον μονοπάτι workspace>` |
 | 🛡️ **Gatekeeper Daemon** | `127.0.0.1:18099` (Κατάσταση: `Healthy / Active`) |
 | ⏱️ **Χρονική Σήμανση Sync** | `<τρέχουσα ημερομηνία/ώρα>` |
