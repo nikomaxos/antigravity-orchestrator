@@ -1,0 +1,23 @@
+{
+  "logos-zero-skip": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/logos_hybrid_mcp --hook --data_dir=\"${PLUGIN_DATA:-$HOME/.gemini/antigravity/plugin_data/agy-logos}\"",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./bin/logos_hybrid_mcp --hook --data_dir=\"${PLUGIN_DATA:-$HOME/.gemini/antigravity/plugin_data/agy-logos}\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

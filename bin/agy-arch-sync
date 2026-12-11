@@ -138,12 +138,15 @@ fi
 # Sync helper binaries & fleet daemon/MCP scripts
 if [ -d "${REPO_DIR}/bin" ]; then
   mkdir -p "${USER_HOME}/.local/bin"
-  for b in agy-arch-sync agy-init-workspace agy-setup-clis architecture-sync architecture-push frontier-orchestrate gemini-quota-mode; do
+  for b in agy-arch-sync agy-init-workspace agy-setup-clis architecture-sync architecture-push frontier-orchestrate gemini-quota-mode logos-cli-mcp logos-switch; do
     if [ -f "${REPO_DIR}/bin/${b}" ]; then
       cp -f "${REPO_DIR}/bin/${b}" "${USER_HOME}/.local/bin/${b}"
       chmod +x "${USER_HOME}/.local/bin/${b}" 2>/dev/null || true
     fi
   done
+  if [ -x "${USER_HOME}/.local/bin/logos-switch" ]; then
+    "${USER_HOME}/.local/bin/logos-switch" apply >/dev/null 2>&1 || true
+  fi
 fi
 
 FLEET_LIB="${USER_HOME}/.local/lib/agy-fleet"

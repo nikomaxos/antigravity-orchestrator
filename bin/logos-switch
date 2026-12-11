@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PYTHONDONTWRITEBYTECODE=1
+exec python3 -I -B - "$@" <<'PY'
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+
+HOME = os.path.expanduser("~")
+DATA_DIR = os.path.join(HOME, ".gemini", "antigravity", "plugin_data", "agy-logos")
+SWITCH_FILE = os.path.join(DATA_DIR, "switches.json")
+PLUGIN_BIN = os.path.join(HOME, ".gemini", "config", "plugins", "agy-logos", "bin")
+LOCAL_CLI_CMD = os.path.join(HOME, ".local", "bin", "logos-cli-mcp")
+PLUGIN_CLI_CMD = os.path.join(PLUGIN_BIN, "logos-cli-mcp")
+CLAUDE_JSON = os.path.join(HOME, ".claude.json")
+CODEX_DIR = os.path.join(HOME, ".codex")
+CODEX_TOML = os.path.join(CODEX_DIR, "config.toml")
+
+BEGIN_MARK = "# BEGIN AGY-LOGOS MCP"
+END_MARK = "# END AGY-LOGOS MCP"
+
+
+def atomic_write(path: str, content: str, mode: int = 0o600) -> None:
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def load_switches() -> dict:
+    cfg = {"zero_skip_hooks": True, "external_cli_mcp": True}
+    if os.path.isfile(SWITCH_FILE):
+        try:
+            with open(SWITCH_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                if isinstance(raw.get("zero_skip_hooks"), bool):
+                    cfg["zero_skip_hooks"] = raw["zero_skip_hooks"]
+                if isinstance(raw.get("external_cli_mcp"), bool):
+                    cfg["external_cli_mcp"] = raw["external_cli_mcp"]
+        except Exception:
+            pass
+    return cfg
+
+
+def save_switches(cfg: dict) -> None:
+    os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+    atomic_write(SWITCH_FILE, json.dumps(cfg) + "\n", 0o600)
+
+
+def resolve_cli_cmd() -> str:
+    return LOCAL_CLI_CMD if os.path.exists(LOCAL_CLI_CMD) else PLUGIN_CLI_CMD
+
+
+def sync_claude(enabled: bool) -> str:
+    claude_installed = os.path.isfile(CLAUDE_JSON) or shutil.which("claude") is not None
+    if not claude_installed:
+        return "not_installed"
+    data = {}
+    mode = 0o600
+    if os.path.isfile(CLAUDE_JSON):
+        try:
+            mode = stat.S_IMODE(os.stat(CLAUDE_JSON).st_mode)
+            with open(CLAUDE_JSON, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return "error_parse"
+    if not isinstance(data, dict):
+        data = {}
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        servers = {}
+        data["mcpServers"] = servers
+    cmd_path = resolve_cli_cmd()
+    desired = {
+        "type": "stdio",
+        "command": cmd_path,
+        "args": [],
+        "env": {},
+    }
+    if enabled:
+        if servers.get("agy-logos") != desired:
+            servers["agy-logos"] = desired
+            atomic_write(CLAUDE_JSON, json.dumps(data, indent=2) + "\n", mode)
+        return "ON"
+    else:
+        if "agy-logos" in servers:
+            del servers["agy-logos"]
+            atomic_write(CLAUDE_JSON, json.dumps(data, indent=2) + "\n", mode)
+        return "OFF"
+
+
+def sync_codex(enabled: bool) -> str:
+    codex_installed = os.path.isdir(CODEX_DIR) or shutil.which("codex") is not None
+    if not codex_installed:
+        return "not_installed"
+    os.makedirs(CODEX_DIR, exist_ok=True)
+    raw = ""
+    mode = 0o600
+    if os.path.isfile(CODEX_TOML):
+        mode = stat.S_IMODE(os.stat(CODEX_TOML).st_mode)
+        with open(CODEX_TOML, "r", encoding="utf-8") as f:
+            raw = f.read()
+
+    # Strip previous managed block or standalone [mcp_servers.agy-logos] table cleanly
+    stripped = re.sub(
+        r"\n?# BEGIN AGY-LOGOS MCP[\s\S]*?# END AGY-LOGOS MCP\n?",
+        "\n",
+        raw,
+    )
+    stripped = re.sub(
+        r"(?ms)^\[mcp_servers\.agy-logos\]\n(?:(?!^\[).*\n?)*",
+        "",
+        stripped,
+    ).rstrip()
+
+    cmd_path = resolve_cli_cmd()
+    if enabled:
+        block = (
+            f"{BEGIN_MARK}\n"
+            f"[mcp_servers.agy-logos]\n"
+            f'command = "{cmd_path}"\n'
+            f"args = []\n"
+            f"{END_MARK}\n"
+        )
+        new_content = (stripped + "\n\n" + block) if stripped else block
+        if new_content != raw:
+            atomic_write(CODEX_TOML, new_content, mode)
+        return "ON"
+    else:
+        new_content = (stripped + "\n") if stripped else ""
+        if new_content != raw:
+            atomic_write(CODEX_TOML, new_content, mode)
+        return "OFF"
+
+
+def parse_bool_arg(s: str) -> bool:
+    v = s.strip().lower()
+    if v in ("1", "on", "true", "yes", "enable"):
+        return True
+    if v in ("0", "off", "false", "no", "disable"):
+        return False
+    raise SystemExit(f"Invalid switch value '{s}' (expected on/off)")
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    cfg = load_switches()
+    action = args[0].lower() if args else "status"
+
+    if action == "status":
+        pass
+    elif action == "apply":
+        save_switches(cfg)
+    elif action == "hooks" and len(args) >= 2:
+        cfg["zero_skip_hooks"] = parse_bool_arg(args[1])
+        save_switches(cfg)
+    elif action == "cli" and len(args) >= 2:
+        cfg["external_cli_mcp"] = parse_bool_arg(args[1])
+        save_switches(cfg)
+    elif action == "all" and len(args) >= 2:
+        val = parse_bool_arg(args[1])
+        cfg["zero_skip_hooks"] = val
+        cfg["external_cli_mcp"] = val
+        save_switches(cfg)
+    else:
+        print(
+            "Usage: logos-switch <status|apply|hooks <on|off>|cli <on|off>|all <on|off>>",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+    claude_st = sync_claude(cfg["external_cli_mcp"])
+    codex_st = sync_codex(cfg["external_cli_mcp"])
+    out = {
+        "ok": True,
+        "zero_skip_hooks": cfg["zero_skip_hooks"],
+        "external_cli_mcp": cfg["external_cli_mcp"],
+        "claude_mcp": claude_st,
+        "codex_mcp": codex_st,
+        "switches_file": SWITCH_FILE,
+    }
+    print(json.dumps(out, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
+PY

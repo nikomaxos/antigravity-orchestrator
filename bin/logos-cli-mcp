@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+DATA_DIR="${HOME}/.gemini/antigravity/plugin_data/agy-logos"
+UI_HTML="${HOME}/.gemini/config/plugins/agy-logos/ui/mcp.html"
+BIN="${HOME}/.gemini/config/plugins/agy-logos/bin/logos_hybrid_mcp"
+if [ -f "${DATA_DIR}/switches.json" ] && grep -q '"external_cli_mcp"[[:space:]]*:[[:space:]]*false' "${DATA_DIR}/switches.json" 2>/dev/null; then
+  echo "agy-logos external CLI MCP is disabled (enable via: logos-switch cli on)" >&2
+  exit 1
+fi
+exec "$BIN" --data_dir="$DATA_DIR" --ui_html="$UI_HTML"

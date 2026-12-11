@@ -118,12 +118,19 @@ cp -f "${SCRIPT_DIR}/bin/architecture-sync" "${HOME}/.local/bin/architecture-syn
 cp -f "${SCRIPT_DIR}/bin/architecture-sync.ps1" "${HOME}/.local/bin/architecture-sync.ps1" 2>/dev/null || true
 cp -f "${SCRIPT_DIR}/bin/architecture-sync.cmd" "${HOME}/.local/bin/architecture-sync.cmd" 2>/dev/null || true
 cp -f "${SCRIPT_DIR}/bin/architecture-push" "${HOME}/.local/bin/architecture-push" 2>/dev/null || true
+cp -f "${SCRIPT_DIR}/bin/logos-cli-mcp" "${HOME}/.local/bin/logos-cli-mcp" 2>/dev/null || true
+cp -f "${SCRIPT_DIR}/bin/logos-switch" "${HOME}/.local/bin/logos-switch" 2>/dev/null || true
 chmod +x "${HOME}/.local/bin/agy-init-workspace" \
          "${HOME}/.local/bin/agy-arch-sync" \
          "${HOME}/.local/bin/frontier-orchestrate" \
          "${HOME}/.local/bin/agy-setup-clis" \
          "${HOME}/.local/bin/architecture-sync" \
-         "${HOME}/.local/bin/architecture-push" 2>/dev/null || true
+         "${HOME}/.local/bin/architecture-push" \
+         "${HOME}/.local/bin/logos-cli-mcp" \
+         "${HOME}/.local/bin/logos-switch" 2>/dev/null || true
+if [ -x "${HOME}/.local/bin/logos-switch" ]; then
+  "${HOME}/.local/bin/logos-switch" apply >/dev/null 2>&1 || true
+fi
 echo "   ✓ ~/.local/bin/agy-init-workspace"
 echo "   ✓ ~/.local/bin/agy-init-workspace.ps1"
 echo "   ✓ ~/.local/bin/agy-arch-sync"
