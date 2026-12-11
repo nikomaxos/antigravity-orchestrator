@@ -1,8 +1,8 @@
 {
   "name": "agy-logos",
   "displayName": "ΛΟΓΟΣ Hybrid Organon",
-  "version": "0.5.1",
-  "description": "ΛΟΓΟΣ Υβριδικό Όργανον (v0.5.1): Zero-Skip PreInvocation/PreToolUse Hooks & Κοινή Μνήμη σε Claude CLI / Codex CLI (με διπλό διακόπτη ON/OFF), Φύλακας AI Κυβερνοεπιθέσεων 6 επιπέδων, Μετακβαντικό ML-DSA-65 (FIPS 204), Δικανικός Έλεγχος ForensicElenchos & μόνιμος Anabasis κυβερνήτης.",
+  "version": "0.5.2",
+  "description": "ΛΟΓΟΣ Υβριδικό Όργανον (v0.5.2): Zero-Skip PreInvocation/PreToolUse Hooks, Arch & HA Design Gate & Κοινή Μνήμη σε Claude CLI / Codex CLI (με 3 ανεξάρτητους διακόπτες ON/OFF), Φύλακας AI Κυβερνοεπιθέσεων 6 επιπέδων, Μετακβαντικό ML-DSA-65 (FIPS 204), Δικανικός Έλεγχος ForensicElenchos & μόνιμος Anabasis κυβερνήτης.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Άνοιξε το ΛΟΓΟΣ Organon για αυτό το workspace",

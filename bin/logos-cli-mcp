@@ -7,4 +7,4 @@ if [ -f "${DATA_DIR}/switches.json" ] && grep -q '"external_cli_mcp"[[:space:]]*
   echo "agy-logos external CLI MCP is disabled (enable via: logos-switch cli on)" >&2
   exit 1
 fi
-exec "$BIN" --data_dir="$DATA_DIR" --ui_html="$UI_HTML"
+exec "$BIN" --cli-client --data_dir="$DATA_DIR" --ui_html="$UI_HTML"

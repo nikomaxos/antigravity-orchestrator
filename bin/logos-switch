@@ -36,7 +36,7 @@ def atomic_write(path: str, content: str, mode: int = 0o600) -> None:
 
 
 def load_switches() -> dict:
-    cfg = {"zero_skip_hooks": True, "external_cli_mcp": True}
+    cfg = {"zero_skip_hooks": True, "external_cli_mcp": True, "arch_design_gate": True}
     if os.path.isfile(SWITCH_FILE):
         try:
             with open(SWITCH_FILE, "r", encoding="utf-8") as f:
@@ -46,6 +46,8 @@ def load_switches() -> dict:
                     cfg["zero_skip_hooks"] = raw["zero_skip_hooks"]
                 if isinstance(raw.get("external_cli_mcp"), bool):
                     cfg["external_cli_mcp"] = raw["external_cli_mcp"]
+                if isinstance(raw.get("arch_design_gate"), bool):
+                    cfg["arch_design_gate"] = raw["arch_design_gate"]
         except Exception:
             pass
     return cfg
@@ -166,14 +168,18 @@ def main() -> None:
     elif action == "cli" and len(args) >= 2:
         cfg["external_cli_mcp"] = parse_bool_arg(args[1])
         save_switches(cfg)
+    elif action == "arch" and len(args) >= 2:
+        cfg["arch_design_gate"] = parse_bool_arg(args[1])
+        save_switches(cfg)
     elif action == "all" and len(args) >= 2:
         val = parse_bool_arg(args[1])
         cfg["zero_skip_hooks"] = val
         cfg["external_cli_mcp"] = val
+        cfg["arch_design_gate"] = val
         save_switches(cfg)
     else:
         print(
-            "Usage: logos-switch <status|apply|hooks <on|off>|cli <on|off>|all <on|off>>",
+            "Usage: logos-switch <status|apply|hooks <on|off>|cli <on|off>|arch <on|off>|all <on|off>>",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -184,6 +190,7 @@ def main() -> None:
         "ok": True,
         "zero_skip_hooks": cfg["zero_skip_hooks"],
         "external_cli_mcp": cfg["external_cli_mcp"],
+        "arch_design_gate": cfg["arch_design_gate"],
         "claude_mcp": claude_st,
         "codex_mcp": codex_st,
         "switches_file": SWITCH_FILE,

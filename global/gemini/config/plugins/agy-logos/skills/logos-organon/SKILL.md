@@ -6,15 +6,16 @@ description: >-
   ML-DSA-65 FIPS 204, ForensicElenchos) και μόνιμη μνήμη μάθησης ανά workspace (`Episteme` + `Obelos` Scar-Tissue + μόνιμο `Anabasis`).
 ---
 
-# ΛΟΓΟΣ Υβριδικό Όργανον (`agy-logos` v0.5.1) — Zero-Skip Λειτουργία & Διακόπτες
+# ΛΟΓΟΣ Υβριδικό Όργανον (`agy-logos` v0.5.2) — Zero-Skip Λειτουργία & 3 Διακόπτες
 
-Το plugin λειτουργεί με **16 εργαλεία MCP**, **Zero-Skip Lifecycle Hooks** (`hooks.json`: `PreInvocation` + `PreToolUse`) και **κοινή μνήμη σε `Claude CLI` / `Codex CLI`**:
+Το plugin λειτουργεί με **16 εργαλεία MCP**, **Zero-Skip Lifecycle Hooks** (`hooks.json`: `PreInvocation` + `PreToolUse`), **Υποχρεωτικό Arch & HA Design Gate** και **κοινή μνήμη σε `Claude CLI` / `Codex CLI`**:
 
-1. **Διακόπτες Ενεργοποίησης / Απενεργοποίησης (`logos_manage_switches` & `logos-switch`):**
+1. **Τρεις Ανεξάρτητοι Διακόπτες ON/OFF (`logos_manage_switches` & `logos-switch`):**
    - Κάθε ιδιότητα ελέγχεται ανεξάρτητα (από το UI `[ΛΟΓΟΣ Hybrid Organon](customization://agy-logos)`, μέσω MCP `logos_manage_switches`, ή από τερματικό με `logos-switch`):
      * `logos-switch hooks on|off` — Ενεργοποιεί/απενεργοποιεί τα αυτόματα `PreInvocation` & `PreToolUse` hooks (`zero_skip_hooks`).
      * `logos-switch cli on|off` — Προσθέτει/αφαιρεί το `agy-logos` MCP από τα `~/.claude.json` (`Claude CLI`) και `~/.codex/config.toml` (`Codex CLI`).
-     * `logos-switch status` — Προβάλλει την τρέχουσα κατάσταση.
+     * `logos-switch arch on|off` — Ενεργοποιεί/απενεργοποιεί τον υποχρεωτικό αρχιτεκτονικό/HA/failover έλεγχο σε προτάσεις υποδομής (`arch_design_gate`, ακόμη και σε Plan Mode).
+     * `logos-switch all on|off` / `logos-switch status` — Μαζική εναλλαγή ή προβολή κατάστασης.
 2. **Αρχή Εργασίας (`logos_query_episteme`):**
    - Κάλεσε `logos_query_episteme` με το `workspace_key` για να λάβεις αναλυτικά `episteme`, `scar_warnings` (ουλές Obelos), και `model_calibrations`.
 3. **Επαλήθευση Κώδικα & PQC (`logos_verify_code_contract` / `logos_solve_sat_bv` / `logos_solve_simplex_lia` / `logos_verify_mldsa65`):**

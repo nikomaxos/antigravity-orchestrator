@@ -4,9 +4,10 @@
       "command": "/bin/sh",
       "args": [
         "-c",
-        "exec \"$1\" \"$2\" \"$3\"",
+        "exec \"$1\" \"$2\" \"$3\" \"$4\"",
         "sh",
         "${PLUGIN_ROOT}/bin/logos_hybrid_mcp",
+        "--app-host",
         "--data_dir=${PLUGIN_DATA}",
         "--ui_html=${PLUGIN_ROOT}/ui/mcp.html"
       ]

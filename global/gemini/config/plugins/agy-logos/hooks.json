@@ -3,17 +3,17 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "./bin/logos_hybrid_mcp --hook --data_dir=\"${PLUGIN_DATA:-$HOME/.gemini/antigravity/plugin_data/agy-logos}\"",
+        "command": "./bin/logos_hybrid_mcp --hook=PreInvocation --data_dir=\"${PLUGIN_DATA:-$HOME/.gemini/antigravity/plugin_data/agy-logos}\"",
         "timeout": 5
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content",
+        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|read_resource|ReadMcpResource|call_mcp_tool",
         "hooks": [
           {
             "type": "command",
-            "command": "./bin/logos_hybrid_mcp --hook --data_dir=\"${PLUGIN_DATA:-$HOME/.gemini/antigravity/plugin_data/agy-logos}\"",
+            "command": "./bin/logos_hybrid_mcp --hook=PreToolUse --data_dir=\"${PLUGIN_DATA:-$HOME/.gemini/antigravity/plugin_data/agy-logos}\"",
             "timeout": 5
           }
         ]
