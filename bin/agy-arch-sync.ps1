@@ -149,6 +149,7 @@ if (Test-Path $srcPlugins) {
     $pluginsBaseDir = Join-Path $configDir "plugins"
     New-Item -ItemType Directory -Path $pluginsBaseDir -Force | Out-Null
     Get-ChildItem -Path $srcPlugins -Directory | ForEach-Object {
+        if (Test-Path (Join-Path $_.FullName ".linux-only")) { return }
         $destPlugin = Join-Path $pluginsBaseDir $_.Name
         New-Item -ItemType Directory -Path $destPlugin -Force | Out-Null
         Copy-Item -Path "$($_.FullName)\*" -Destination $destPlugin -Recurse -Force

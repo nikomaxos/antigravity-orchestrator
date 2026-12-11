@@ -110,6 +110,7 @@ if (Test-Path $srcPluginsDir) {
     $pluginsBaseDir = Join-Path $geminiConfigDir "plugins"
     New-Item -ItemType Directory -Path $pluginsBaseDir -Force | Out-Null
     Get-ChildItem -Path $srcPluginsDir -Directory | ForEach-Object {
+        if (Test-Path (Join-Path $_.FullName ".linux-only")) { return }
         $pName = $_.Name
         $destPlugin = Join-Path $pluginsBaseDir $pName
         New-Item -ItemType Directory -Path $destPlugin -Force | Out-Null
