@@ -1,33 +1,27 @@
 ---
 name: logos-organon
 description: >-
-  Ενεργός ντετερμινιστικός κριτής, Φύλακας AI Κυβερνοεπιθέσεων 6 επιπέδων (με Zero-Skip Hooks & διαμοιρασμένο Claude/Codex CLI MCP),
-  αυτόνομος λύτης αποδείξεων (CDCL+RUP SAT, Exact Rat128 Simplex+Farkas/LIA, EUF/QF_BV, Dependent Type Kernel, Code VC Extractor,
-  ML-DSA-65 FIPS 204, ForensicElenchos) και μόνιμη μνήμη μάθησης ανά workspace (`Episteme` + `Obelos` Scar-Tissue + μόνιμο `Anabasis`).
+  Ενεργός ντετερμινιστικός κριτής (v0.6.0, 18 MCP εργαλεία): bwrap Kernel TCB Sandbox, Zero-Trust Solver Bridge (DIMACS/SMT-LIB2),
+  Hardcoded HA Topology Verifier, Direct Rust AST VC Extractor, Doxa (TTL) vs Episteme (Sphragis PQC), Passive RC-Decay,
+  Φύλακας AI Κυβερνοεπιθέσεων 6 επιπέδων, ML-DSA-65 FIPS 204, ForensicElenchos & B2B Energy Audit Certificates.
 ---
 
-# ΛΟΓΟΣ Υβριδικό Όργανον (`agy-logos` v0.5.2) — Zero-Skip Λειτουργία & 3 Διακόπτες
+# ΛΟΓΟΣ Υβριδικό Όργανον (`agy-logos` v0.6.0) — Zero-Skip Λειτουργία & 18 Εργαλεία
 
-Το plugin λειτουργεί με **16 εργαλεία MCP**, **Zero-Skip Lifecycle Hooks** (`hooks.json`: `PreInvocation` + `PreToolUse`), **Υποχρεωτικό Arch & HA Design Gate** και **κοινή μνήμη σε `Claude CLI` / `Codex CLI`**:
+Το plugin λειτουργεί με **18 εργαλεία MCP**, **Zero-Skip Lifecycle Hooks** (`PreInvocation` + `PreToolUse`), **Ακριβές Arch & HA Design Gate** (`logos_verify_ha_topology`) και **κοινή μνήμη σε `Claude CLI` / `Codex CLI`**:
 
 1. **Τρεις Ανεξάρτητοι Διακόπτες ON/OFF (`logos_manage_switches` & `logos-switch`):**
-   - Κάθε ιδιότητα ελέγχεται ανεξάρτητα (από το UI `[ΛΟΓΟΣ Hybrid Organon](customization://agy-logos)`, μέσω MCP `logos_manage_switches`, ή από τερματικό με `logos-switch`):
-     * `logos-switch hooks on|off` — Ενεργοποιεί/απενεργοποιεί τα αυτόματα `PreInvocation` & `PreToolUse` hooks (`zero_skip_hooks`).
-     * `logos-switch cli on|off` — Προσθέτει/αφαιρεί το `agy-logos` MCP από τα `~/.claude.json` (`Claude CLI`) και `~/.codex/config.toml` (`Codex CLI`).
-     * `logos-switch arch on|off` — Ενεργοποιεί/απενεργοποιεί τον υποχρεωτικό αρχιτεκτονικό/HA/failover έλεγχο σε προτάσεις υποδομής (`arch_design_gate`, ακόμη και σε Plan Mode).
-     * `logos-switch all on|off` / `logos-switch status` — Μαζική εναλλαγή ή προβολή κατάστασης.
-2. **Αρχή Εργασίας (`logos_query_episteme`):**
-   - Κάλεσε `logos_query_episteme` με το `workspace_key` για να λάβεις αναλυτικά `episteme`, `scar_warnings` (ουλές Obelos), και `model_calibrations`.
-3. **Επαλήθευση Κώδικα & PQC (`logos_verify_code_contract` / `logos_solve_sat_bv` / `logos_solve_simplex_lia` / `logos_verify_mldsa65`):**
-   - Έλεγξε όρια/overflows (`seal_episteme: true` για σφράγιση στο `Episteme`) και μετακβαντικές υπογραφές `ML-DSA-65` (FIPS 204).
-4. **Άμυνα AI & Δικανικός Έλεγχος (`logos_ai_cyber_defense` / `logos_forensic_cross_examine`):**
-   - Σάρωσε εξωτερικά κείμενα, paths, `SSRF` URIs, honey-tokens (`logos_kodon_...`) και αντιφατικές μαρτυρίες (*Zeno*, *Farkas MUS*, βέλτιστη ερώτηση αποσαφήνισης).
-5. **Εποπτεία Deep Reasoning (`logos_anabasis_govern` & `logos_submit_claim` / `logos_retract_obelos`):**
-   - Διατηρεί μόνιμο `Anabasis` fuel budget (`anabasis_store.json`) και καταγράφει ουλές αποτυχίας (`Obelos`) ανά workspace.
-6. **Διαδραστικό Side Panel (`logos_open_organon`):**
-   - Άνοιγμα του `[ΛΟΓΟΣ Hybrid Organon](customization://agy-logos)` για επιθεώρηση μνήμης, λύτες και 1-click toggles.
-7. **Τελική Αναφορά Συνεισφοράς (`### 🏛️ Αναφορά Συνεισφοράς ΛΟΓΟΣ`):**
-   - Στο τέλος **κάθε** ολοκληρωμένης εργασίας/απάντησης, αναφέρεται συνοπτικά και μόνο βάσει παρατηρημένων εκτελέσεων (`0` επινοημένες κλήσεις· ό,τι δεν παρατηρήθηκε δηλώνεται «μη διαθέσιμο» — όταν `zero_skip_hooks = OFF`, αναφέρονται μόνο τυχόν κλήσεις `logos_*` ή δηλώνεται `Zero-Skip Hooks: OFF`):
-     * **Πύλες & Hooks:** ενεργοί διακόπτες (`Zero-Skip Hooks`, `CLI MCP`, `ArchGate`) και τυχόν παρεμβάσεις/φραγές `PreInvocation`/`PreToolUse`.
-     * **Εργαλεία MCP & Πορίσματα:** ακριβή `logos_*` εργαλεία/λύτες που κλήθηκαν και τα πορίσματά τους (ή ρητή σημείωση αν δεν χρειάστηκε λύτης).
-     * **Μνήμη Workspace (`Episteme` / `Obelos` / `Anabasis`):** ανακλήσεις, σφραγίσεις (`claim_id`, `epoch`), σύνολο/σχετικές ουλές `Obelos` και κατάσταση `Anabasis` (εφόσον παρατηρήθηκε).
+   - `logos-switch hooks on|off`, `logos-switch cli on|off`, `logos-switch arch on|off`, `logos-switch all on|off`, `logos-switch status`.
+2. **Επιστήμη vs Δόξα (`logos_query_episteme` & `logos_submit_claim`):**
+   - Υποστήριξη `lang="el"|"en"` (*Verified Invariants* / *Staged Hypotheses* / *Regression Scars*).
+   - `provenance_source="llm_freeform"` δρομολογείται αυτόματα σε `Doxa` (TTL) — μόνο `domain_template`, `rust_ast_vc`, `phusis_anchor` ή `owner_approved` σφραγίζονται σε `Episteme`.
+3. **Κλειδωμένος Επαληθευτής HA & Direct Rust AST (`logos_verify_ha_topology`, `logos_verify_code_contract`):**
+   - `logos_verify_ha_topology`: επαληθεύει quorum, split-brain fencing (`lease > hb + fence`), RTO/RPO με `Rat128` Simplex + `Farkas` dual.
+   - `logos_verify_code_contract`: δέχεται απευθείας `rust_source` ή `rust_file_path` + `fn_name` και εξάγει αυτόματα pre/postconditions + checks overflow (`+`/`-`).
+4. **Υβριδικοί Λύτες Zero-Trust (`logos_solve_sat_bv`, `logos_solve_simplex_lia`, `logos_check_dependent_proof`, `logos_verify_mldsa65`):**
+   - Εξαγωγή `DIMACS`/`SMT-LIB2` (`export_format`) και προαιρετικός εξωτερικός λύτης (`external_solver_bin`) με υποχρεωτική επαλήθευση witness/`RUP`/`Farkas` σε pure Rust.
+5. **Άμυνα AI, `bwrap` Kernel Sandbox & B2B Energy Audit (`logos_ai_cyber_defense`, `logos_forensic_cross_examine`, `logos_b2b_energy_audit`, `logos_peripeteia_bifurcation`, `logos_phusis_audit_trace`, `logos_anabasis_govern`):**
+   - `mode="kernel_sandbox_plan"` παράγει προφίλ Linux `bwrap` (read-only TCB inodes).
+   - `logos_b2b_energy_audit` παράγει B2B ενεργειακό & θερμικό έλεγχο με `PassiveRcThermalDecay`, `CrossZoneEquilibriumDrift`, `Optimal Probe` και υπογραφή `ML-DSA-65`.
+6. **Διαδραστικό Side Panel (`logos_open_organon`):** Άνοιγμα του `[ΛΟΓΟΣ Hybrid Organon](customization://agy-logos)` με δίγλωσση εναλλαγή `EL / EN`.
+7. **Τελική Αναφορά Συνεισφοράς (`### 🏛️ Αναφορά Συνεισφοράς ΛΟΓΟΣ`):** Υποχρεωτική αναφορά στο τέλος κάθε εργασίας/απάντησης strictly με παρατηρημένα στοιχεία (`0` επινοημένες κλήσεις· ό,τι δεν παρατηρήθηκε -> «μη διαθέσιμο»).
