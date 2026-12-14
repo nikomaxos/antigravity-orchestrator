@@ -86,8 +86,8 @@ run_claude() {
       --model "$target_model" \
       --effort "$EFFORT" \
       --permission-mode plan \
-      --allowedTools "Read" "Grep" "Glob" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(git status:*)" \
-      --disallowedTools "Write" "Edit" "MultiEdit" "NotebookEdit" \
+      --allowedTools "Read" "Grep" "Glob" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(git status:*)" "mcp__agy-logos__*" \
+      --disallowedTools "Write" "Edit" "MultiEdit" "NotebookEdit" "mcp__agy-logos__logos_manage_switches" \
       --max-turns "$MAX_TURNS" \
       -- "$PROMPT"
   else

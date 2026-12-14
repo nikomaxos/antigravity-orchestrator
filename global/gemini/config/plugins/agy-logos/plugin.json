@@ -1,8 +1,8 @@
 {
   "name": "agy-logos",
   "displayName": "ΛΟΓΟΣ Hybrid Organon",
-  "version": "0.6.0",
-  "description": "ΛΟΓΟΣ Υβριδικό Όργανον (v0.6.0): 18 Εργαλεία MCP, Zero-Skip Hooks, Ακριβές ArchGate & Κλειδωμένο HA Topology Verifier, Doxa (TTL) vs Episteme (PQC), Direct Rust AST VC Extractor, Linux bwrap Kernel TCB Sandbox, Zero-Trust Solver Bridge (DIMACS/SMT-LIB2) & B2B ML-DSA-65 Energy Audit.",
+  "version": "0.6.1",
+  "description": "ΛΟΓΟΣ Υβριδικό Όργανον (v0.6.1): 18 Εργαλεία MCP, Zero-Skip Hooks, Ακριβές ArchGate & Κλειδωμένο HA Topology Verifier, Doxa (TTL) vs Episteme (PQC), Direct Rust AST VC Extractor, Linux bwrap Kernel TCB Sandbox, Zero-Trust Solver Bridge (DIMACS/SMT-LIB2) & B2B ML-DSA-65 Energy Audit.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Άνοιξε το ΛΟΓΟΣ Organon για αυτό το workspace",

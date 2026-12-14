@@ -1,12 +1,12 @@
 ---
 name: logos-organon
 description: >-
-  Ενεργός ντετερμινιστικός κριτής (v0.6.0, 18 MCP εργαλεία): bwrap Kernel TCB Sandbox, Zero-Trust Solver Bridge (DIMACS/SMT-LIB2),
+  Ενεργός ντετερμινιστικός κριτής (v0.6.1, 18 MCP εργαλεία): bwrap Kernel TCB Sandbox, Zero-Trust Solver Bridge (DIMACS/SMT-LIB2),
   Hardcoded HA Topology Verifier, Direct Rust AST VC Extractor, Doxa (TTL) vs Episteme (Sphragis PQC), Passive RC-Decay,
   Φύλακας AI Κυβερνοεπιθέσεων 6 επιπέδων, ML-DSA-65 FIPS 204, ForensicElenchos & B2B Energy Audit Certificates.
 ---
 
-# ΛΟΓΟΣ Υβριδικό Όργανον (`agy-logos` v0.6.0) — Zero-Skip Λειτουργία & 18 Εργαλεία
+# ΛΟΓΟΣ Υβριδικό Όργανον (`agy-logos` v0.6.1) — Zero-Skip Λειτουργία & 18 Εργαλεία
 
 Το plugin λειτουργεί με **18 εργαλεία MCP**, **Zero-Skip Lifecycle Hooks** (`PreInvocation` + `PreToolUse`), **Ακριβές Arch & HA Design Gate** (`logos_verify_ha_topology`) και **κοινή μνήμη σε `Claude CLI` / `Codex CLI`**:
 

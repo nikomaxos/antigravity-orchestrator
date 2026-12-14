@@ -154,53 +154,113 @@ if [ -d "${REPO_DIR}/global/gemini/config/plugins" ]; then
   done
 
   # Hot-reload active Antigravity plugin MCP servers so updated binaries/UI load immediately
-  if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ] && command -v curl >/dev/null 2>&1; then
-    RELOADED_MCPS=0
-    FAILED_MCPS=0
-    for plug_dir in "${CONFIG_DIR}/plugins"/*; do
-      [ -d "$plug_dir" ] || continue
-      plug_name=$(basename "$plug_dir")
-      if [ -f "${plug_dir}/.linux-only" ] && [ "$OS_KERNEL" != "Linux" ]; then
-        continue
+  if command -v curl >/dev/null 2>&1; then
+    LS_TARGETS=""
+    if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
+      LS_TARGETS="${ANTIGRAVITY_LS_ADDRESS}|${ANTIGRAVITY_CSRF_TOKEN}"
+    elif [ "$OS_KERNEL" = "Linux" ]; then
+      LS_TARGETS=$(
+        for p in /proc/[0-9]*; do
+          [ -d "$p" ] && [ -O "$p" ] && [ -r "$p/environ" ] || continue
+          grep -qa "ANTIGRAVITY_LS_ADDRESS=" "$p/environ" 2>/dev/null || continue
+          env_dump=$(tr '\0' '\n' < "$p/environ" 2>/dev/null || true)
+          ls_a=$(printf '%s\n' "$env_dump" | awk -F= '$1=="ANTIGRAVITY_LS_ADDRESS"{print substr($0, index($0,"=")+1); exit}')
+          ls_t=$(printf '%s\n' "$env_dump" | awk -F= '$1=="ANTIGRAVITY_CSRF_TOKEN"{print substr($0, index($0,"=")+1); exit}')
+          if [ -n "$ls_a" ] && [ -n "$ls_t" ]; then
+            printf '%s|%s\n' "$ls_a" "$ls_t"
+          fi
+        done | awk '!seen[$0]++' || true
+      )
+      if [ -z "$LS_TARGETS" ] && command -v ss >/dev/null 2>&1; then
+        SS_LISTEN=$(ss -tlpn 2>/dev/null || true)
+        LS_TARGETS=$(
+          for p in /proc/[0-9]*; do
+            [ -d "$p" ] && [ -O "$p" ] && [ -r "$p/comm" ] || continue
+            comm=$(cat "$p/comm" 2>/dev/null || true)
+            case "$comm" in
+              language_server*) ;;
+              *) continue ;;
+            esac
+            pid="${p##*/}"
+            ls_t=""
+            if [ -r "$p/environ" ]; then
+              ls_t=$(tr '\0' '\n' < "$p/environ" 2>/dev/null | awk -F= '$1=="ANTIGRAVITY_SERVER_CSRF_TOKEN"{print substr($0, index($0,"=")+1); exit}' || true)
+            fi
+            if [ -z "$ls_t" ] && [ -r "$p/cmdline" ]; then
+              ls_t=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | awk 'f{print; exit} $0=="--csrf_token"{f=1} /^--csrf_token=/{sub(/^--csrf_token=/,""); print; exit}' || true)
+            fi
+            [ -n "$ls_t" ] || continue
+            printf '%s\n' "$SS_LISTEN" | awk -v pid="pid=$pid" -v tok="$ls_t" '
+              index($0, pid) {
+                for (i=1; i<=NF; i++) {
+                  if ($i ~ /^127\.0\.0\.1:[0-9]+$/) {
+                    print $i "|" tok
+                  }
+                }
+              }
+            '
+          done | awk '!seen[$0]++' || true
+        )
       fi
-      mcp_cfg="${plug_dir}/mcp_config.json"
-      [ -f "$mcp_cfg" ] || continue
-      if command -v jq >/dev/null 2>&1; then
-        srv_keys=$(jq -r '.mcpServers // {} | keys[]' "$mcp_cfg" 2>/dev/null || true)
-      else
-        srv_keys="$plug_name"
-      fi
-      while IFS= read -r srv_key; do
-        [ -z "$srv_key" ] && continue
-        full_srv="${plug_name}_${srv_key}"
-        if command -v jq >/dev/null 2>&1; then
-          payload=$(jq -nc --arg s "$full_srv" '{serverName: $s}')
-        else
-          case "$full_srv" in
-            *[!A-Za-z0-9_.-]*)
-              FAILED_MCPS=$((FAILED_MCPS + 1))
-              continue
-              ;;
-          esac
-          payload="{\"serverName\":\"${full_srv}\"}"
-        fi
-        if printf 'x-codeium-csrf-token: %s\n' "${ANTIGRAVITY_CSRF_TOKEN}" | \
-          curl -sf -m 3 -H "Content-Type: application/json" -H @- -d "$payload" \
-          "http://${ANTIGRAVITY_LS_ADDRESS}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" >/dev/null 2>&1; then
-          RELOADED_MCPS=$((RELOADED_MCPS + 1))
-        else
-          FAILED_MCPS=$((FAILED_MCPS + 1))
-        fi
-      done <<< "$srv_keys"
-    done
-    if [ "$RELOADED_MCPS" -gt 0 ]; then
-      log "   -> Hot-reloaded ${RELOADED_MCPS} MCP plugin server(s) via RefreshMcpServers"
     fi
-    if [ "$FAILED_MCPS" -gt 0 ]; then
-      log "   -> ⚠️ Warning: Failed to hot-reload ${FAILED_MCPS} MCP plugin server(s) via RefreshMcpServers"
+
+    if [ -n "$LS_TARGETS" ]; then
+      RELOADED_MCPS=0
+      FAILED_MCPS=0
+      for plug_dir in "${CONFIG_DIR}/plugins"/*; do
+        [ -d "$plug_dir" ] || continue
+        plug_name=$(basename "$plug_dir")
+        if [ -f "${plug_dir}/.linux-only" ] && [ "$OS_KERNEL" != "Linux" ]; then
+          continue
+        fi
+        mcp_cfg="${plug_dir}/mcp_config.json"
+        [ -f "$mcp_cfg" ] || continue
+        if command -v jq >/dev/null 2>&1; then
+          srv_keys=$(jq -r '.mcpServers // {} | keys[]' "$mcp_cfg" 2>/dev/null || true)
+        else
+          srv_keys="$plug_name"
+        fi
+        while IFS= read -r srv_key; do
+          [ -z "$srv_key" ] && continue
+          full_srv="${plug_name}_${srv_key}"
+          if command -v jq >/dev/null 2>&1; then
+            payload=$(jq -nc --arg s "$full_srv" '{serverName: $s}')
+          else
+            case "$full_srv" in
+              *[!A-Za-z0-9_.-]*)
+                FAILED_MCPS=$((FAILED_MCPS + 1))
+                continue
+                ;;
+            esac
+            payload="{\"serverName\":\"${full_srv}\"}"
+          fi
+          srv_reloaded=0
+          while IFS='|' read -r ls_addr ls_tok; do
+            [ -z "$ls_addr" ] || [ -z "$ls_tok" ] && continue
+            if printf 'x-codeium-csrf-token: %s\nx-antigravity-csrf-token: %s\n' "${ls_tok}" "${ls_tok}" | \
+              curl -sf -m 3 -H "Content-Type: application/json" -H "Connect-Protocol-Version: 1" -H @- -d "$payload" \
+              "http://${ls_addr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" >/dev/null 2>&1; then
+              srv_reloaded=1
+            fi
+          done <<< "$LS_TARGETS"
+          if [ "$srv_reloaded" -eq 1 ]; then
+            RELOADED_MCPS=$((RELOADED_MCPS + 1))
+          else
+            FAILED_MCPS=$((FAILED_MCPS + 1))
+          fi
+        done <<< "$srv_keys"
+      done
+      if [ "$RELOADED_MCPS" -gt 0 ]; then
+        log "   -> Hot-reloaded ${RELOADED_MCPS} MCP plugin server(s) via RefreshMcpServers"
+      fi
+      if [ "$FAILED_MCPS" -gt 0 ]; then
+        log "   -> ⚠️ Warning: Failed to hot-reload ${FAILED_MCPS} MCP plugin server(s) via RefreshMcpServers"
+      fi
+    else
+      log "   -> Tip: Outside Antigravity session (or no active LS found); refresh/restart active MCP servers to load new plugin binaries."
     fi
   else
-    log "   -> Tip: Outside Antigravity session (or missing LS token); refresh/restart active MCP servers to load new plugin binaries."
+    log "   -> Tip: curl not installed; refresh/restart active MCP servers to load new plugin binaries."
   fi
 fi
 

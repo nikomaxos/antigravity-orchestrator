@@ -1,4 +1,4 @@
-# ΛΟΓΟΣ Hybrid Organon (`agy-logos` v0.6.0) — Καθημερινή Λειτουργία & Εκπαίδευση
+# ΛΟΓΟΣ Hybrid Organon (`agy-logos` v0.6.1) — Καθημερινή Λειτουργία & Εκπαίδευση
 
 Όταν το plugin `agy-logos` είναι ενεργό σε έναν σταθμό εργασίας Linux/Omarchy, το **ΛΟΓΟΣ Organon MCP** εκτελείται τοπικά (static `x86_64-unknown-linux-musl`, `0` εξαρτήσεις, `18` εργαλεία) με `3` ανεξάρτητους διακόπτες ON/OFF (`zero_skip_hooks`, `external_cli_mcp`, `arch_design_gate`):
 
