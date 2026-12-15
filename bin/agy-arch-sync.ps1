@@ -70,6 +70,7 @@ try {
     $beforeHead = (git -C "$repoDir" rev-parse HEAD 2>$null | Out-String).Trim()
     $remoteUrl = git -C "$repoDir" remote get-url origin 2>$null
     if ($remoteUrl) {
+        $env:GIT_TERMINAL_PROMPT = "0"
         # Test git fetch
         $fetchRes = git -C "$repoDir" fetch origin main 2>&1
         if ($LASTEXITCODE -ne 0 -and $remoteUrl -like "git@*") {
@@ -161,15 +162,56 @@ if (Test-Path $srcWorkflows) {
 }
 
 # Sync global Antigravity plugins dynamically
+function Get-PluginMcpFingerprint {
+    param([string]$PluginDir)
+    if (-not (Test-Path $PluginDir)) { return "missing" }
+    $targets = @(
+        (Join-Path $PluginDir "plugin.json"),
+        (Join-Path $PluginDir "mcp_config.json"),
+        (Join-Path $PluginDir "bin"),
+        (Join-Path $PluginDir "ui")
+    )
+    $files = New-Object System.Collections.Generic.List[string]
+    foreach ($t in $targets) {
+        if (Test-Path $t -PathType Leaf) {
+            $files.Add($t)
+        } elseif (Test-Path $t -PathType Container) {
+            Get-ChildItem -Path $t -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                $files.Add($_.FullName)
+            }
+        }
+    }
+    if ($files.Count -eq 0) { return "empty" }
+    $relLines = $files | ForEach-Object {
+        $rel = $_.Substring($PluginDir.Length).TrimStart('\', '/').Replace('\', '/')
+        $hash = (Get-FileHash -Path $_ -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+        "$rel=$hash"
+    } | Sort-Object
+    $joined = ($relLines -join "`n")
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($joined)
+        return ([System.BitConverter]::ToString($sha.ComputeHash($bytes))).Replace("-", "")
+    } finally {
+        $sha.Dispose()
+    }
+}
+
 $srcPlugins = Join-Path $repoDir "global\gemini\config\plugins"
 if (Test-Path $srcPlugins) {
     $pluginsBaseDir = Join-Path $configDir "plugins"
     New-Item -ItemType Directory -Path $pluginsBaseDir -Force | Out-Null
+    $changedPlugins = New-Object System.Collections.Generic.HashSet[string]
     Get-ChildItem -Path $srcPlugins -Directory | ForEach-Object {
         if (Test-Path (Join-Path $_.FullName ".linux-only")) { return }
         $destPlugin = Join-Path $pluginsBaseDir $_.Name
+        $oldFp = Get-PluginMcpFingerprint -PluginDir $destPlugin
         New-Item -ItemType Directory -Path $destPlugin -Force | Out-Null
         Copy-Item -Path "$($_.FullName)\*" -Destination $destPlugin -Recurse -Force
+        $newFp = Get-PluginMcpFingerprint -PluginDir $destPlugin
+        if ($Force -or ($oldFp -ne $newFp)) {
+            [void]$changedPlugins.Add($_.Name)
+        }
     }
     $orchMcp = Join-Path $pluginsBaseDir "agy-orchestrator\bin\agy-orchestrator-mcp.js"
     if ((Test-Path $orchMcp) -and (Get-Command node -ErrorAction SilentlyContinue)) {
@@ -206,6 +248,7 @@ if (Test-Path $srcPlugins) {
         Get-ChildItem -Path $pluginsBaseDir -Directory -ErrorAction SilentlyContinue | ForEach-Object {
             $plugName = $_.Name
             if (Test-Path (Join-Path $_.FullName ".linux-only")) { return }
+            if (-not $changedPlugins.Contains($plugName)) { return }
             $mcpCfgPath = Join-Path $_.FullName "mcp_config.json"
             if (-not (Test-Path $mcpCfgPath)) { return }
             try {

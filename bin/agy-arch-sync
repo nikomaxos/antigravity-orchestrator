@@ -133,6 +133,15 @@ if [ -d "${REPO_DIR}/global/gemini/config/plugins" ]; then
   if cp --version >/dev/null 2>&1; then
     USE_GNU_REMOVE_DEST=1
   fi
+  plugin_mcp_fingerprint() {
+    local pdir="$1"
+    [ -d "$pdir" ] || { echo "missing"; return 0; }
+    find "$pdir/plugin.json" "$pdir/mcp_config.json" "$pdir/bin" "$pdir/ui" -type f 2>/dev/null \
+      | LC_ALL=C sort \
+      | xargs -r sha256sum 2>/dev/null \
+      | sha256sum | awk '{print $1}'
+  }
+  CHANGED_PLUGINS=" "
   for plugin_dir in "${REPO_DIR}/global/gemini/config/plugins"/*; do
     if [ -d "$plugin_dir" ]; then
       plugin=$(basename "$plugin_dir")
@@ -140,6 +149,7 @@ if [ -d "${REPO_DIR}/global/gemini/config/plugins" ]; then
         log "   -> Skipping Linux-only plugin '${plugin}' on ${OS_KERNEL:-unknown}"
         continue
       fi
+      old_fp=$(plugin_mcp_fingerprint "${CONFIG_DIR}/plugins/${plugin}")
       mkdir -p "${CONFIG_DIR}/plugins/${plugin}"
       if [ "$USE_GNU_REMOVE_DEST" -eq 1 ]; then
         cp -rf --remove-destination "${plugin_dir}/"* "${CONFIG_DIR}/plugins/${plugin}/" 2>/dev/null || true
@@ -153,6 +163,10 @@ if [ -d "${REPO_DIR}/global/gemini/config/plugins" ]; then
         fi
       fi
       chmod +x "${CONFIG_DIR}/plugins/${plugin}/bin/"* 2>/dev/null || true
+      new_fp=$(plugin_mcp_fingerprint "${CONFIG_DIR}/plugins/${plugin}")
+      if [ "$FORCE" -eq 1 ] || [ "$old_fp" != "$new_fp" ]; then
+        CHANGED_PLUGINS="${CHANGED_PLUGINS}${plugin} "
+      fi
     fi
   done
 
@@ -227,6 +241,10 @@ if [ -d "${REPO_DIR}/global/gemini/config/plugins" ]; then
         if [ -f "${plug_dir}/.linux-only" ] && [ "$OS_KERNEL" != "Linux" ]; then
           continue
         fi
+        case "$CHANGED_PLUGINS" in
+          *" ${plug_name} "*) ;;
+          *) continue ;;
+        esac
         mcp_cfg="${plug_dir}/mcp_config.json"
         [ -f "$mcp_cfg" ] || continue
         if command -v jq >/dev/null 2>&1; then
