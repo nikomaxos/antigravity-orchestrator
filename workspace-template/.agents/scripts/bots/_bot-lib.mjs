@@ -121,6 +121,14 @@ export function defaultBotsConfig() {
         allowBundleRebuild: true,
         allowFleetBroadcast: true,
       },
+      'ui-browser-qa': {
+        enabled: true,
+        schedule: 'manual',
+        timeoutSec: 180,
+        maxLogLines: 100,
+        viewports: ['1280x720', '1366x768', '1440x900'],
+        themes: ['light', 'dark'],
+      },
     },
   };
 }
@@ -138,18 +146,36 @@ export function loadBotsConfig(botsConfigFile) {
       'ops-preflight': { ...def.bots['ops-preflight'], ...(loadedBots['ops-preflight'] || {}) },
       'staging-deploy-verify': { ...def.bots['staging-deploy-verify'], ...(loadedBots['staging-deploy-verify'] || {}) },
       'release-pack-sync': { ...def.bots['release-pack-sync'], ...(loadedBots['release-pack-sync'] || {}) },
+      'ui-browser-qa': { ...def.bots['ui-browser-qa'], ...(loadedBots['ui-browser-qa'] || {}) },
     },
   };
 }
 
 export function parseArgs(argv) {
-  const opts = { mode: null, services: [] };
+  const opts = { mode: null, services: [], changed: false, routes: [], spec: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--mode' && i + 1 < argv.length) {
       opts.mode = String(argv[++i]).trim();
     } else if (arg.startsWith('--mode=')) {
       opts.mode = arg.slice('--mode='.length).trim();
+    } else if (arg === '--changed') {
+      opts.changed = true;
+    } else if (arg === '--spec' && i + 1 < argv.length) {
+      opts.spec = String(argv[++i]).trim();
+    } else if (arg.startsWith('--spec=')) {
+      opts.spec = arg.slice('--spec='.length).trim();
+    } else if (arg === '--routes' && i + 1 < argv.length) {
+      opts.routes = String(argv[++i])
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else if (arg.startsWith('--routes=')) {
+      opts.routes = arg
+        .slice('--routes='.length)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
     } else if (arg === '--services' && i + 1 < argv.length) {
       opts.services = String(argv[++i])
         .split(',')

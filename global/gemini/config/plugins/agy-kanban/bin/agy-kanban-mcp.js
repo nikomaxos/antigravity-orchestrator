@@ -146,31 +146,58 @@ async function kanbanApi(method, apiPath, bodyObj = null) {
   return httpJson(method, `${baseUrl}${apiPath}`, token, bodyObj);
 }
 
+const ENRICH_MODEL_CANDIDATES = {
+  'gemini-4-carbon-high': ['gemini-4-carbon-high', 'pro'],
+  'gemini-4-neon-high': ['gemini-4-neon-high', 'gemini-4-carbon-high', 'pro'],
+  'claude-opus-5-5-high': ['claude-opus-5-5-high', 'claude-sonnet-5-5-high', 'pro'],
+  'claude-sonnet-5-5-high': ['claude-sonnet-5-5-high', 'pro'],
+};
+
 async function createAntigravityConversation({ title, prompt, tags = ['agy-kanban'], model = 'pro' }) {
   const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
   if (!lsAddr || !csrf) return null;
-  const body = {
-    title,
-    model,
-    tags,
-    prompt: [{ text: prompt }],
-  };
-  if (process.env.ANTIGRAVITY_PROJECT_ID) {
-    body.projectId = process.env.ANTIGRAVITY_PROJECT_ID;
+
+  const baseCandidates = ENRICH_MODEL_CANDIDATES[model] || [model, 'pro'];
+  const candidates = [];
+  for (const m of baseCandidates) {
+    if (m && !candidates.includes(m)) candidates.push(m);
   }
-  const res = await httpJson(
-    'POST',
-    `http://${lsAddr}/product.v1.ConversationService/CreateConversation`,
-    null,
-    body,
-    {
-      'Connect-Protocol-Version': '1',
-      'x-antigravity-csrf-token': csrf,
-    },
-    10000
-  );
-  return res?.conversation?.id || res?.conversation?.conversationId || null;
+  const projectModes = process.env.ANTIGRAVITY_PROJECT_ID
+    ? [process.env.ANTIGRAVITY_PROJECT_ID, null]
+    : [null];
+
+  for (const candidateModel of candidates) {
+    for (const projId of projectModes) {
+      const body = {
+        title,
+        model: candidateModel,
+        tags,
+        prompt: [{ text: prompt }],
+      };
+      if (projId) {
+        body.projectId = projId;
+      }
+      try {
+        const res = await httpJson(
+          'POST',
+          `http://${lsAddr}/product.v1.ConversationService/CreateConversation`,
+          null,
+          body,
+          {
+            'Connect-Protocol-Version': '1',
+            'x-antigravity-csrf-token': csrf,
+          },
+          10000
+        );
+        const convId = res?.conversation?.id || res?.conversation?.conversationId || null;
+        if (convId) return convId;
+      } catch {
+        // Try next projectId mode or fallback model candidate
+      }
+    }
+  }
+  return null;
 }
 
 function readAppHtml() {
@@ -252,9 +279,16 @@ const TOOLS = [
       properties: {
         code: { type: 'string', description: 'Card code (e.g. MA-12) or card ID.' },
         status: { type: 'string', enum: ['ideas', 'todo', 'ready', 'in_progress', 'in_review', 'done', 'archived'] },
+        type: { type: 'string', enum: ['story', 'feature', 'bug', 'idea', 'chore'] },
         title: { type: 'string' },
         description: { type: 'string' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+        labels: { type: 'array', items: { type: 'string' } },
+        acceptanceCriteria: { type: 'array', items: { type: 'string' } },
+        user_story_role: { type: 'string' },
+        user_story_want: { type: 'string' },
+        user_story_so_that: { type: 'string' },
+        dispatch_state: { type: 'string', enum: ['idle', 'queued', 'dispatched', 'running', 'completed', 'failed'] },
         implementationSummary: { type: 'string' },
         gitCommits: { type: 'array', items: { type: 'string' } },
         appendConversationId: { type: 'string' },
@@ -406,6 +440,34 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'app_enrich_card',
+    description: 'Trigger read-only Deep Research & Story Enrichment for a card from the MCP App UI.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string' },
+        model: { type: 'string' },
+        preferServerSpawn: { type: 'boolean' },
+      },
+      required: ['code'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'app_archive_done',
+    description: 'Bulk archive completed (done) cards from the MCP App UI.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectKey: { type: 'string' },
+        codes: { type: 'array', items: { type: 'string' } },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function handleToolCall(name, args = {}) {
@@ -550,6 +612,41 @@ async function handleToolCall(name, args = {}) {
       return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
     }
 
+    if (name === 'app_enrich_card') {
+      const res = await kanbanApi('POST', `/api/cards/${encodeURIComponent(args.code)}/enrich`, {
+        model: args.model,
+      });
+      let conversationId = null;
+      if (args.preferServerSpawn !== false) {
+        try {
+          const targetModel = res.model || args.model || 'gemini-4-carbon-high';
+          conversationId = await createAntigravityConversation({
+            title: `🔬 Enrich ${res.card.code}: ${res.card.title}`,
+            prompt: res.prompt,
+            tags: ['agy-kanban', 'enrich', res.project.key, res.card.code],
+            model: targetModel,
+          });
+          if (conversationId) {
+            const patched = await kanbanApi('PATCH', `/api/cards/${encodeURIComponent(res.card.code)}`, {
+              appendConversationId: conversationId,
+              dispatch_state: 'running',
+            });
+            if (patched?.card) res.card = patched.card;
+          }
+        } catch {}
+      }
+      const out = { ...res, conversationId };
+      return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
+    }
+
+    if (name === 'app_archive_done') {
+      const res = await kanbanApi('POST', '/api/cards/archive-done', {
+        project: args.projectKey,
+        codes: args.codes,
+      });
+      return { content: [{ type: 'text', text: JSON.stringify(res) }], structuredContent: res };
+    }
+
     throw new Error(`Unknown tool: ${name}`);
   } catch (err) {
     return {
@@ -560,25 +657,45 @@ async function handleToolCall(name, args = {}) {
   }
 }
 
-// Optional background Auto-Pilot poller inside MCP server when LS env vars are available
+// Optional background Enrich + Auto-Pilot poller inside MCP server when LS env vars are available
 let autopilotInFlight = false;
+let pollTick = 0;
 if (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN && process.env.AGY_KANBAN_DISABLE_AUTOPILOT !== '1') {
   const timer = setInterval(async () => {
     if (autopilotInFlight) return;
     autopilotInFlight = true;
+    pollTick += 1;
     try {
-      const claimed = await kanbanApi('POST', '/api/autopilot/claim', {});
-      if (claimed?.claimed && claimed.card && claimed.prompt) {
+      const enrichClaimed = await kanbanApi('POST', '/api/enrich/claim', {});
+      if (enrichClaimed?.claimed && enrichClaimed.card && enrichClaimed.prompt) {
         const convId = await createAntigravityConversation({
-          title: `${claimed.card.code}: ${claimed.card.title}`,
-          prompt: claimed.prompt,
-          tags: ['agy-kanban', 'autopilot', claimed.project.key, claimed.card.code],
-          model: 'pro',
+          title: `🔬 Enrich ${enrichClaimed.card.code}: ${enrichClaimed.card.title}`,
+          prompt: enrichClaimed.prompt,
+          tags: ['agy-kanban', 'enrich', enrichClaimed.project.key, enrichClaimed.card.code],
+          model: enrichClaimed.model || 'gemini-4-carbon-high',
         });
         if (convId) {
-          await kanbanApi('PATCH', `/api/cards/${encodeURIComponent(claimed.card.code)}`, {
+          await kanbanApi('PATCH', `/api/cards/${encodeURIComponent(enrichClaimed.card.code)}`, {
             appendConversationId: convId,
+            dispatch_state: 'running',
           });
+        }
+      }
+
+      if (pollTick % 3 === 0) {
+        const claimed = await kanbanApi('POST', '/api/autopilot/claim', {});
+        if (claimed?.claimed && claimed.card && claimed.prompt) {
+          const convId = await createAntigravityConversation({
+            title: `${claimed.card.code}: ${claimed.card.title}`,
+            prompt: claimed.prompt,
+            tags: ['agy-kanban', 'autopilot', claimed.project.key, claimed.card.code],
+            model: 'pro',
+          });
+          if (convId) {
+            await kanbanApi('PATCH', `/api/cards/${encodeURIComponent(claimed.card.code)}`, {
+              appendConversationId: convId,
+            });
+          }
         }
       }
     } catch {
@@ -586,7 +703,7 @@ if (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN && 
     } finally {
       autopilotInFlight = false;
     }
-  }, 20000);
+  }, 6000);
   timer.unref?.();
 }
 

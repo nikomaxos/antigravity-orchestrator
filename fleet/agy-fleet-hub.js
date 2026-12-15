@@ -444,6 +444,16 @@ const BOT_CATALOG = {
     mutatingModes: ['sync'],
     estimatedTokensSaved: 15000,
   },
+  'ui-browser-qa': {
+    botId: 'ui-browser-qa',
+    label: 'Headless Browser UI & QA Bot',
+    description: 'Mandatory headless Chrome verification across Light/Dark & responsive viewports plus qa-specs acceptance checks before delivery (0 LLM tokens).',
+    script: 'ui-browser-qa.mjs',
+    modes: ['verify'],
+    defaultMode: 'verify',
+    mutatingModes: [],
+    estimatedTokensSaved: 20000,
+  },
 };
 
 const VALID_BOT_SCHEDULES = new Set(['manual', 'hourly', 'daily']);
@@ -530,6 +540,14 @@ function defaultOffloadBotsConfig() {
         allowBundleRebuild: true,
         allowFleetBroadcast: true,
       },
+      'ui-browser-qa': {
+        enabled: true,
+        schedule: 'manual',
+        timeoutSec: 180,
+        maxLogLines: 100,
+        viewports: ['1280x720', '1366x768', '1440x900'],
+        themes: ['light', 'dark'],
+      },
     },
   };
 }
@@ -547,6 +565,7 @@ function loadOffloadBotsConfig() {
       'ops-preflight': { ...def.bots['ops-preflight'], ...(srcBots['ops-preflight'] || {}) },
       'staging-deploy-verify': { ...def.bots['staging-deploy-verify'], ...(srcBots['staging-deploy-verify'] || {}) },
       'release-pack-sync': { ...def.bots['release-pack-sync'], ...(srcBots['release-pack-sync'] || {}) },
+      'ui-browser-qa': { ...def.bots['ui-browser-qa'], ...(srcBots['ui-browser-qa'] || {}) },
     },
   };
 }
@@ -822,6 +841,7 @@ function validateAndMergeBotsConfig(payload, actor) {
       'ops-preflight': new Set(['includeBackendSummary', 'includeCooldowns', 'includeQuotaMeter']),
       'staging-deploy-verify': new Set(['autoVerifyHelp', 'allowedServices']),
       'release-pack-sync': new Set(['strictCleanWorktree', 'allowBundleRebuild', 'allowFleetBroadcast']),
+      'ui-browser-qa': new Set(['viewports', 'themes']),
     };
     const commonKeys = new Set(['enabled', 'schedule', 'timeoutSec', 'maxLogLines']);
     const allowedSvcSet = new Set(BOT_ALLOWED_SERVICES);
@@ -864,6 +884,18 @@ function validateAndMergeBotsConfig(payload, actor) {
             if (!clean.includes(svc)) clean.push(svc);
           }
           next.bots[botId].allowedServices = clean;
+          continue;
+        } else if (k === 'viewports') {
+          if (!Array.isArray(val) || val.length === 0 || !val.every((v) => typeof v === 'string' && /^\d{3,4}x\d{3,4}$/.test(v))) {
+            return { ok: false, error: 'viewports must be a non-empty array of WxH strings.' };
+          }
+          next.bots[botId].viewports = [...new Set(val)];
+          continue;
+        } else if (k === 'themes') {
+          if (!Array.isArray(val) || val.length === 0 || !val.every((t) => t === 'light' || t === 'dark')) {
+            return { ok: false, error: 'themes must contain only "light" and/or "dark".' };
+          }
+          next.bots[botId].themes = [...new Set(val)];
           continue;
         }
         next.bots[botId][k] = val;

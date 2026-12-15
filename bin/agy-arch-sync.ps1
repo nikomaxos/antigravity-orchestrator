@@ -67,6 +67,7 @@ Write-Log "🔄 Checking for updates in $repoDir..." "Cyan"
 
 # Pull latest origin/main with HTTPS fallback
 try {
+    $beforeHead = (git -C "$repoDir" rev-parse HEAD 2>$null | Out-String).Trim()
     $remoteUrl = git -C "$repoDir" remote get-url origin 2>$null
     if ($remoteUrl) {
         # Test git fetch
@@ -77,6 +78,16 @@ try {
             git -C "$repoDir" fetch origin main 2>$null
         }
         git -C "$repoDir" merge --ff-only origin/main 2>$null | Out-Null
+    }
+    $afterHead = (git -C "$repoDir" rev-parse HEAD 2>$null | Out-String).Trim()
+    if ($beforeHead -and $afterHead -and ($beforeHead -ne $afterHead) -and ($env:AGY_REEXEC_AFTER_PULL -ne "1")) {
+        $env:AGY_REEXEC_AFTER_PULL = "1"
+        $reexecArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $repoDir "bin\agy-arch-sync.ps1"))
+        if ($Quiet) { $reexecArgs += "-Quiet" }
+        if ($Force) { $reexecArgs += "-Force" }
+        if ($WorkspacePath) { $reexecArgs += @("-WorkspacePath", $WorkspacePath) }
+        & powershell.exe @reexecArgs
+        exit $LASTEXITCODE
     }
 } catch {
     Write-Log "   ℹ️ Git pull skipped or working tree already updated." "DarkGray"
@@ -120,9 +131,15 @@ if (Test-Path $srcGemini) {
     Copy-Item -Path $srcGemini -Destination (Join-Path $userHome ".gemini\GEMINI.md") -Force -ErrorAction SilentlyContinue
 }
 
-# Sync global skills dynamically
+# Sync global skills dynamically & clean migrated plugin skills
 $skillsBaseDir = Join-Path $configDir "skills"
 New-Item -ItemType Directory -Path $skillsBaseDir -Force | Out-Null
+foreach ($migratedSkill in @("architecture-sync", "multi-model-delegation", "codex", "codex-review", "claude", "opencode")) {
+    $mPath = Join-Path $skillsBaseDir $migratedSkill
+    if (Test-Path $mPath) {
+        Remove-Item -Path $mPath -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 $globalSkillsSrc = Join-Path $repoDir "global\gemini\config\skills"
 if (Test-Path $globalSkillsSrc) {
     Get-ChildItem -Path $globalSkillsSrc -Directory | ForEach-Object {
@@ -154,6 +171,88 @@ if (Test-Path $srcPlugins) {
         New-Item -ItemType Directory -Path $destPlugin -Force | Out-Null
         Copy-Item -Path "$($_.FullName)\*" -Destination $destPlugin -Recurse -Force
     }
+    $orchMcp = Join-Path $pluginsBaseDir "agy-orchestrator\bin\agy-orchestrator-mcp.js"
+    if ((Test-Path $orchMcp) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+        try {
+            & node "$orchMcp" --apply-skill-toggles --plugin-root (Join-Path $pluginsBaseDir "agy-orchestrator") 2>$null | Out-Null
+        } catch {}
+    }
+
+    # Hot-reload active Antigravity plugin MCP servers so updated binaries/UI load immediately
+    $lsTargets = New-Object System.Collections.Generic.List[string]
+    if ($env:ANTIGRAVITY_LS_ADDRESS -and $env:ANTIGRAVITY_CSRF_TOKEN) {
+        $lsTargets.Add("$($env:ANTIGRAVITY_LS_ADDRESS)|$($env:ANTIGRAVITY_CSRF_TOKEN)")
+    } else {
+        try {
+            $lsProcs = Get-CimInstance Win32_Process -Filter "Name LIKE 'language_server%'" -ErrorAction SilentlyContinue
+            foreach ($lp in $lsProcs) {
+                $cmdLine = [string]$lp.CommandLine
+                if ($cmdLine -match '--csrf_token(?:=|\s+)"?([A-Za-z0-9_-]+)"?') {
+                    $tok = $Matches[1]
+                    $conns = Get-NetTCPConnection -OwningProcess $lp.ProcessId -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -eq "127.0.0.1" }
+                    foreach ($c in $conns) {
+                        $cand = "127.0.0.1:$($c.LocalPort)|$tok"
+                        if (-not $lsTargets.Contains($cand)) {
+                            $lsTargets.Add($cand)
+                        }
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    if ($lsTargets.Count -gt 0) {
+        $reloadedMcps = 0
+        Get-ChildItem -Path $pluginsBaseDir -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            $plugName = $_.Name
+            if (Test-Path (Join-Path $_.FullName ".linux-only")) { return }
+            $mcpCfgPath = Join-Path $_.FullName "mcp_config.json"
+            if (-not (Test-Path $mcpCfgPath)) { return }
+            try {
+                $cfgObj = Read-JsonNoBom -Path $mcpCfgPath
+                if ($cfgObj -and $cfgObj.mcpServers) {
+                    foreach ($prop in $cfgObj.mcpServers.PSObject.Properties) {
+                        $fullSrv = "${plugName}_$($prop.Name)"
+                        if ($env:AGY_SKIP_SELF_MCP_RELOAD -and ($fullSrv -eq $env:AGY_SKIP_SELF_MCP_RELOAD)) {
+                            continue
+                        }
+                        $payload = (@{ serverName = $fullSrv } | ConvertTo-Json -Compress)
+                        $srvReloaded = $false
+                        foreach ($target in $lsTargets) {
+                            $parts = $target -split '\|', 2
+                            if ($parts.Count -lt 2 -or -not $parts[0] -or -not $parts[1]) { continue }
+                            try {
+                                $hdrs = @{
+                                    "Content-Type"               = "application/json"
+                                    "Connect-Protocol-Version"   = "1"
+                                    "x-codeium-csrf-token"       = $parts[1]
+                                    "x-antigravity-csrf-token"   = $parts[1]
+                                }
+                                Invoke-RestMethod -Method Post -Uri "http://$($parts[0])/exa.language_server_pb.LanguageServerService/RefreshMcpServers" -Headers $hdrs -Body $payload -TimeoutSec 3 -ErrorAction Stop | Out-Null
+                                $srvReloaded = $true
+                            } catch {}
+                        }
+                        if ($srvReloaded) { $reloadedMcps++ }
+                    }
+                }
+            } catch {}
+        }
+        if ($reloadedMcps -gt 0) {
+            Write-Log "   -> Hot-reloaded $reloadedMcps MCP plugin server(s) via RefreshMcpServers" "Green"
+        }
+    }
+}
+
+# Remove legacy standalone agy-fleet entry from mcp_config.json (now bundled in agy-orchestrator plugin)
+$mcpConfigPath = Join-Path $configDir "mcp_config.json"
+if (Test-Path $mcpConfigPath) {
+    try {
+        $mcpObj = Read-JsonNoBom -Path $mcpConfigPath
+        if ($mcpObj -and $mcpObj.mcpServers -and $mcpObj.mcpServers.PSObject.Properties["agy-fleet"]) {
+            $mcpObj.mcpServers.PSObject.Properties.Remove("agy-fleet")
+            Write-Utf8NoBom -Path $mcpConfigPath -Content (($mcpObj | ConvertTo-Json -Depth 10) + "`n")
+        }
+    } catch {}
 }
 
 # Sync helper binaries & fleet daemon/MCP scripts

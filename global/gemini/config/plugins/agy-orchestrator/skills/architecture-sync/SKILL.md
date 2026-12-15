@@ -1,18 +1,19 @@
 ---
 name: architecture-sync
 description: >-
-  Cross-platform manual/push GitHub pull and multi-model architecture synchronizer.
-  Triggered when the user types /architecture-sync or asks to sync architecture/models.
+  Cross-platform manual/push GitHub pull, multi-model architecture synchronizer,
+  and AGY Orchestrator Control Center launcher. Triggered when the user types
+  /architecture-sync or asks to sync architecture/models or open the orchestrator UI.
   Detects Windows vs Omarchy/Linux/macOS, pulls antigravity-orchestrator from GitHub,
-  updates model-routing.json, syncs global and workspace scripts/skills, checks the
-  real-time SSE Push Daemon + agy-fleet MCP + 1x Daily fallback, and verifies Gatekeeper
-  daemon health on port 18099.
+  updates model-routing.json, syncs global and workspace scripts/skills/plugins,
+  checks the real-time SSE Push Daemon + agy-orchestrator MCP + 1x Daily fallback,
+  and verifies Gatekeeper daemon health on port 18099.
 ---
 
 # Architecture Sync Skill (`/architecture-sync`)
 
-Use this skill whenever the user types `/architecture-sync` or asks to synchronize the orchestrator, model routing, global rules, skills, or workspace scripts.
-On provisioned workstations, updates also arrive automatically in **1–2 seconds** via the **SSE Push Daemon (`agy-sync-daemon.js`)** and can be triggered from any session via **`agy-fleet` MCP** (`agy_fleet_push_sync`), backed by a **1x Daily (`86400s`)** fallback.
+Use this skill whenever the user types `/architecture-sync` or asks to synchronize the orchestrator, model routing, global rules, skills, or workspace scripts, or open the **AGY Orchestrator Control Center** UI.
+On provisioned workstations, updates also arrive automatically in **1–2 seconds** via the **SSE Push Daemon (`agy-sync-daemon.js`)** and can be triggered from any session via the **`agy-orchestrator` plugin MCP** (`agy_local_arch_sync`, `agy_fleet_status`, `agy_fleet_push_sync`, `orchestrator_open_ui`), backed by a **1x Daily (`86400s`)** fallback.
 
 This workflow is **zero-waste** and runs entirely in lightweight **T0 / T1** execution mode.
 
@@ -21,6 +22,13 @@ This workflow is **zero-waste** and runs entirely in lightweight **T0 / T1** exe
 ## Instructions for the Agent
 
 When `/architecture-sync` is triggered, follow these exact steps:
+
+### Fast Path via `agy-orchestrator` MCP (Preferred inside Antigravity)
+- If the user wants to inspect or configure architecture/models/skills/quota from the UI, call `orchestrator_open_ui` (opens **AGY Orchestrator** in Side Pane / Sidebar / Inline).
+- To run a fast local sync + check fleet status:
+  1. Call `agy_local_arch_sync` (runs `agy-arch-sync` / `agy-arch-sync.ps1` and checks LS + Gatekeeper `18099`).
+  2. Optionally call `agy_fleet_status` (or `agy_fleet_push_sync` if the user asked to broadcast to all nodes).
+- If the MCP tool is unavailable or the user requests CLI sync, follow Steps 1–2 below.
 
 ### Step 1: Detect Operating System & Environment
 Detect the OS using `<user_information>` or by running a fast detection check:
@@ -46,11 +54,11 @@ Detect the OS using `<user_information>` or by running a fast detection check:
    git -C "$REPO" pull --ff-only 2>/dev/null || (git -C "$REPO" fetch origin main && git -C "$REPO" merge --ff-only origin/main) || true
    NEW_SHA=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo "$OLD_SHA")
    ```
-4. Run the architecture synchronizer, passing current workspace to register and sync (automatically replaces plugin binaries safely and hot-reloads active plugin MCP servers when `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN` are present):
+4. Run the architecture synchronizer, passing current workspace to register and sync (automatically replaces plugin binaries safely, reapplies skill toggles, and hot-reloads active plugin MCP servers when `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN` are present):
    ```bash
    bash "$REPO/bin/agy-arch-sync" --workspace "$PWD"
    ```
-5. Verify Language Server readiness and ensure `agy-arch-sync` reported `Hot-reloaded` (if `agy-arch-sync` ran outside an LS session or warned on a server, hot-reload safely without leaking tokens in `argv` via `-H @-`):
+5. Verify Language Server readiness and ensure `agy-arch-sync` reported `Hot-reloaded`:
    ```bash
    curl -sf -m 2 "http://${ANTIGRAVITY_LS_ADDRESS:-127.0.0.1:5387}/healthz" >/dev/null 2>&1 && echo "LS: Healthy" || true
    ```
@@ -96,7 +104,7 @@ Always respond to the user in Greek with a structured status table (and remind t
 | 🖥️ **Λειτουργικό Σύστημα** | `Linux` / `Windows` |
 | 🔄 **Έκδοση Orchestrator (Git)** | `<old_sha> -> <new_sha>` (ή `Ήδη ενημερωμένο στο <sha>`) |
 | 🎛️ **Μητρώο Μοντέλων** | `schema_version: 2026.11.7` (`updated_at: ...`) |
-| 🔌 **MCP Plugins** | `agy-logos` / `agy-kanban` (Hot-Reload via `RefreshMcpServers`) |
+| 🔌 **MCP Plugins** | `agy-orchestrator` / `agy-logos` / `agy-kanban` (Hot-Reload via `RefreshMcpServers`) |
 | 📁 **Συγχρονισμένο Workspace** | `<τρέχον μονοπάτι workspace>` |
 | 🛡️ **Gatekeeper Daemon** | `127.0.0.1:18099` (Κατάσταση: `Healthy / Active`) |
 | ⏱️ **Χρονική Σήμανση Sync** | `<τρέχουσα ημερομηνία/ώρα>` |

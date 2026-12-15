@@ -1,0 +1,16 @@
+{
+  "name": "agy-orchestrator",
+  "displayName": "AGY Orchestrator",
+  "version": "1.0.0",
+  "description": "Multi-Model Orchestrator & Architecture Sync Control Center: 5-Tier Model Matrix (Pools 0, A/A+, B Codex, C Claude, D Manual DeepSeek), Fleet SSE Sync, Skills & CLI Setup, Quota Guard Meter, Cooldowns, Workspaces & Gatekeeper.",
+  "logo": "assets/logo.svg",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nikomaxos/antigravity-orchestrator.git"
+  },
+  "suggestedPrompts": [
+    "Άνοιξε το AGY Orchestrator Control Center",
+    "Εκτέλεσε /architecture-sync και δείξε την κατάσταση του fleet",
+    "Έλεγξε το Gemini Quota Meter, τα Pool Cooldowns και τα ενεργά skills"
+  ]
+}

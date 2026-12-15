@@ -62,6 +62,9 @@ fi
 echo ""
 echo "🧠 2. Installing global skills & workflows into ~/.gemini/config/..."
 mkdir -p "${HOME}/.gemini/config/skills"
+for migrated_sk in architecture-sync multi-model-delegation codex codex-review claude opencode; do
+  rm -rf "${HOME}/.gemini/config/skills/${migrated_sk}"
+done
 for skill_dir in "${SCRIPT_DIR}/global/gemini/config/skills"/*; do
   if [ -d "$skill_dir" ]; then
     skill=$(basename "$skill_dir")
@@ -179,21 +182,23 @@ for cand in "${HOME}/.local/share/mise/shims/node" "$(command -v node 2>/dev/nul
   fi
 done
 
-# Register agy-fleet Stdio MCP server in ~/.gemini/config/mcp_config.json
+# Remove legacy standalone 'agy-fleet' entry from ~/.gemini/config/mcp_config.json (superseded by agy-orchestrator plugin)
 MCP_CFG="${HOME}/.gemini/config/mcp_config.json"
-MCP_SCRIPT="${FLEET_LIB}/agy-fleet-mcp.js"
-if [ -n "$NODE_BIN" ] && [ -f "$MCP_SCRIPT" ]; then
+if [ -n "$NODE_BIN" ] && [ -f "$MCP_CFG" ]; then
   "$NODE_BIN" -e '
 const fs = require("fs");
-const [cfgPath, nodeBin, mcpScript] = process.argv.slice(1);
-let data = { mcpServers: {} };
+const [cfgPath] = process.argv.slice(1);
 try {
-  if (fs.existsSync(cfgPath)) data = JSON.parse(fs.readFileSync(cfgPath, "utf8") || "{}");
-} catch { data = {}; }
-if (!data.mcpServers || typeof data.mcpServers !== "object") data.mcpServers = {};
-data.mcpServers["agy-fleet"] = { command: nodeBin, args: [mcpScript] };
-fs.writeFileSync(cfgPath, JSON.stringify(data, null, 2) + "\n", "utf8");
-' "$MCP_CFG" "$NODE_BIN" "$MCP_SCRIPT" 2>/dev/null && echo "   ✓ Registered MCP server 'agy-fleet' in ${MCP_CFG}" || true
+  const data = JSON.parse(fs.readFileSync(cfgPath, "utf8") || "{}");
+  if (data.mcpServers && Object.prototype.hasOwnProperty.call(data.mcpServers, "agy-fleet")) {
+    delete data.mcpServers["agy-fleet"];
+    fs.writeFileSync(cfgPath, JSON.stringify(data, null, 2) + "\n", "utf8");
+  }
+} catch {}
+' "$MCP_CFG" 2>/dev/null || true
+fi
+if [ -n "$NODE_BIN" ] && [ -f "${HOME}/.gemini/config/plugins/agy-orchestrator/bin/agy-orchestrator-mcp.js" ]; then
+  "$NODE_BIN" "${HOME}/.gemini/config/plugins/agy-orchestrator/bin/agy-orchestrator-mcp.js" --apply-skill-toggles --plugin-root "${HOME}/.gemini/config/plugins/agy-orchestrator" >/dev/null 2>&1 || true
 fi
 
 # Ensure PATH in shell startup

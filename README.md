@@ -173,7 +173,20 @@ agy-init-workspace.ps1 -WorkspacePath "C:\path\to\my-project"
 
 ---
 
-## 🔄 Event-Driven Push, `agy-fleet` MCP & 1x Daily Fallback (`agy-sync-daemon`)
+## 🔌 Antigravity Plugin & Διαδραστικό UI Control Center (`agy-orchestrator`)
+
+Όλο το `/architecture-sync`, τα 6 global orchestrator skills (`architecture-sync`, `multi-model-delegation`, `codex`, `codex-review`, `claude`, `opencode`) και το Fleet Sync MCP server ενοποιούνται πλέον στο native Antigravity plugin **`global/gemini/config/plugins/agy-orchestrator/`**:
+- **Πρόσβαση από UI**: Side Pane (`+` -> `AGY Orchestrator`), Left Sidebar (`AGY Orchestrator`), Inline Chat (`orchestrator_open_ui`), και Customizations (`customization://agy-orchestrator`).
+- **5 Διαδραστικές Καρτέλες**:
+  1. **Sync & Fleet Nodes** (`agy-arch-sync`, Force Sync, Fleet SSE Push, Gatekeeper `18099`, SSE Daemon, Turbo CitC, 4/4 Mirrors).
+  2. **Model Matrix & Cascades** (Διπλό scope: **Τοπικά Overrides** vs **Global Fleet `model-routing.json`** με 4/4 mirror sync & SSE Broadcast).
+  3. **Skills & External CLIs** (Per-skill Active/Slash toggles Local/Global που επιβιώνουν του sync + έλεγχος `codex`, `claude`, `opencode`).
+  4. **Quota Guard & Cooldowns** (Live 5h/7d Gemini Meter, UI % Sync Anchor, Reserve Mode `<10%`, καθαρισμός `pool-cooldowns.json`).
+  5. **Workspaces & Pool 0 Bots** (Καταχώριση/Init/Sync workspaces & read-only εκτέλεση Pool 0 offload bots).
+
+---
+
+## 🔄 Event-Driven Push, `agy-orchestrator` MCP & 1x Daily Fallback (`agy-sync-daemon`)
 
 Κάθε `git push` προς το GitHub στέλνει HMAC-SHA256 webhook στο **DevBox Push Hub** (`https://staging-messaging-agent.globalnetservices.net/api/agy-fleet`) ή γίνεται broadcast μέσω `architecture-push` / Staging Admin Panel (`/antigravity-fleet`) / MCP tool `agy_fleet_push_sync`.
 Όλα τα online workstations συγχρονίζονται μέσα σε **1–2 δευτερόλεπτα** (με αυτόματο catch-up όταν ξυπνάει ένα laptop από sleep), ενώ ένα **1x Daily (`86400s`)** job λειτουργεί ως safety fallback.

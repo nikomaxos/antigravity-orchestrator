@@ -82,6 +82,12 @@ Write-Host "   ✓ $userHome\.gemini\GEMINI.md" -ForegroundColor Green
 Write-Host "`n🧠 2. Installing global skills & workflows into $userHome\.gemini\config\..." -ForegroundColor Cyan
 $skillsBaseDir = Join-Path $geminiConfigDir "skills"
 New-Item -ItemType Directory -Path $skillsBaseDir -Force | Out-Null
+foreach ($migratedSkill in @("architecture-sync", "multi-model-delegation", "codex", "codex-review", "claude", "opencode")) {
+    $mPath = Join-Path $skillsBaseDir $migratedSkill
+    if (Test-Path $mPath) {
+        Remove-Item -Path $mPath -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 
 $srcSkillsDir = Join-Path $scriptDir "global\gemini\config\skills"
 if (Test-Path $srcSkillsDir) {
@@ -204,31 +210,23 @@ if ($foundNode) {
     $nodeCmd = $foundNode.Source
 }
 
-# Register agy-fleet Stdio MCP Server inside ~/.gemini/config/mcp_config.json
+# Remove legacy standalone agy-fleet entry from ~/.gemini/config/mcp_config.json (superseded by agy-orchestrator plugin)
 $mcpConfigPath = Join-Path $geminiConfigDir "mcp_config.json"
-$mcpScriptPath = Join-Path $fleetLib "agy-fleet-mcp.js"
-if (Test-Path $mcpScriptPath) {
+if (Test-Path $mcpConfigPath) {
     try {
-        $mcpObj = [PSCustomObject]@{ mcpServers = [PSCustomObject]@{} }
-        if (Test-Path $mcpConfigPath) {
-            try {
-                $parsedMcp = Read-JsonNoBom -Path $mcpConfigPath
-                if ($parsedMcp) { $mcpObj = $parsedMcp }
-            } catch {}
+        $mcpObj = Read-JsonNoBom -Path $mcpConfigPath
+        if ($mcpObj -and $mcpObj.mcpServers -and $mcpObj.mcpServers.PSObject.Properties["agy-fleet"]) {
+            $mcpObj.mcpServers.PSObject.Properties.Remove("agy-fleet")
+            Write-Utf8NoBom -Path $mcpConfigPath -Content (($mcpObj | ConvertTo-Json -Depth 10) + "`n")
+            Write-Host "   ✓ Removed legacy standalone 'agy-fleet' from $mcpConfigPath (superseded by agy-orchestrator plugin)" -ForegroundColor Green
         }
-        if (-not $mcpObj.PSObject.Properties["mcpServers"] -or -not $mcpObj.mcpServers) {
-            $mcpObj | Add-Member -MemberType NoteProperty -Name "mcpServers" -Value ([PSCustomObject]@{}) -Force
-        }
-        $serverDef = [PSCustomObject]@{
-            command = $nodeCmd
-            args = @($mcpScriptPath)
-        }
-        $mcpObj.mcpServers | Add-Member -MemberType NoteProperty -Name "agy-fleet" -Value $serverDef -Force
-        Write-Utf8NoBom -Path $mcpConfigPath -Content (($mcpObj | ConvertTo-Json -Depth 10) + "`n")
-        Write-Host "   ✓ Registered MCP server 'agy-fleet' in $mcpConfigPath (UTF-8 without BOM)" -ForegroundColor Green
-    } catch {
-        Write-Host "   ⚠️ Failed updating mcp_config.json: $($_.Exception.Message)" -ForegroundColor Yellow
-    }
+    } catch {}
+}
+$orchMcp = Join-Path $geminiConfigDir "plugins\agy-orchestrator\bin\agy-orchestrator-mcp.js"
+if ((Test-Path $orchMcp) -and $foundNode) {
+    try {
+        & $nodeCmd "$orchMcp" --apply-skill-toggles --plugin-root (Join-Path $geminiConfigDir "plugins\agy-orchestrator") 2>$null | Out-Null
+    } catch {}
 }
 
 # Cache workspace-template permanently in ~/.local/share

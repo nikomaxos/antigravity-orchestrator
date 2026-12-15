@@ -104,8 +104,11 @@ if [ -f "${REPO_DIR}/global/gemini/config/GEMINI.md" ]; then
   cp -f "${REPO_DIR}/global/gemini/config/GEMINI.md" "${USER_HOME}/.gemini/GEMINI.md" 2>/dev/null || true
 fi
 
-# Sync global skills dynamically
+# Sync global skills dynamically & clean migrated plugin skills
 mkdir -p "${CONFIG_DIR}/skills"
+for migrated_sk in architecture-sync multi-model-delegation codex codex-review claude opencode; do
+  rm -rf "${CONFIG_DIR}/skills/${migrated_sk}"
+done
 for skill_dir in "${REPO_DIR}/global/gemini/config/skills"/*; do
   if [ -d "$skill_dir" ]; then
     skill=$(basename "$skill_dir")
@@ -152,6 +155,17 @@ if [ -d "${REPO_DIR}/global/gemini/config/plugins" ]; then
       chmod +x "${CONFIG_DIR}/plugins/${plugin}/bin/"* 2>/dev/null || true
     fi
   done
+
+  # Reconcile local/global skill toggles inside agy-orchestrator plugin
+  if command -v node >/dev/null 2>&1 && [ -f "${CONFIG_DIR}/plugins/agy-orchestrator/bin/agy-orchestrator-mcp.js" ]; then
+    node "${CONFIG_DIR}/plugins/agy-orchestrator/bin/agy-orchestrator-mcp.js" --apply-skill-toggles --plugin-root "${CONFIG_DIR}/plugins/agy-orchestrator" >/dev/null 2>&1 || true
+  fi
+
+  # Remove legacy standalone agy-fleet entry from ~/.gemini/config/mcp_config.json (now bundled in agy-orchestrator plugin)
+  if command -v jq >/dev/null 2>&1 && [ -f "${CONFIG_DIR}/mcp_config.json" ] && jq -e '.mcpServers["agy-fleet"]' "${CONFIG_DIR}/mcp_config.json" >/dev/null 2>&1; then
+    jq 'del(.mcpServers["agy-fleet"])' "${CONFIG_DIR}/mcp_config.json" > "${CONFIG_DIR}/mcp_config.json.tmp" && mv -f "${CONFIG_DIR}/mcp_config.json.tmp" "${CONFIG_DIR}/mcp_config.json" || rm -f "${CONFIG_DIR}/mcp_config.json.tmp"
+    log "   -> Removed legacy standalone 'agy-fleet' from mcp_config.json (superseded by agy-orchestrator plugin)"
+  fi
 
   # Hot-reload active Antigravity plugin MCP servers so updated binaries/UI load immediately
   if command -v curl >/dev/null 2>&1; then
@@ -223,6 +237,9 @@ if [ -d "${REPO_DIR}/global/gemini/config/plugins" ]; then
         while IFS= read -r srv_key; do
           [ -z "$srv_key" ] && continue
           full_srv="${plug_name}_${srv_key}"
+          if [ "$full_srv" = "${AGY_SKIP_SELF_MCP_RELOAD:-}" ]; then
+            continue
+          fi
           if command -v jq >/dev/null 2>&1; then
             payload=$(jq -nc --arg s "$full_srv" '{serverName: $s}')
           else
