@@ -1,9 +1,9 @@
 {
-  "schema_version": "2026.12.1",
-  "updated_at": "2026-12-15T09:35:00Z",
+  "schema_version": "2026.12.2",
+  "updated_at": "2026-12-19T03:45:00Z",
   "antigravity_desktop": {
-    "target_version": "2.35.1",
-    "released_at": "2026-11-24",
+    "target_version": "2.42.0",
+    "released_at": "2026-12-17",
     "default_orchestrator_effort": "high",
     "unlimited_history": true,
     "auto_resume_on_restart": true,
@@ -32,42 +32,42 @@
         "t0_orchestrator": {
           "id": "gemini-pro-orchestrator",
           "fallback_id": "gemini-4-carbon-high",
-          "display_name": "Orchestrator (Carbon -> Hydrogen)",
+          "display_name": "Orchestrator (Carbon -> Helium)",
           "alias": "gemini-pro-orchestrator",
           "default_effort": "high",
-          "role": "Two-phase Flagship UI Orchestrator: Gemini 4 Carbon plans (v2.35+ default High effort) -> Gemini 4 Hydrogen executes via exit_plan_mode (19% faster, ~24% less quota)"
+          "role": "Two-phase Flagship UI Orchestrator: Gemini 4 Carbon plans (High effort) -> Gemini Helium executes via exit_plan_mode (>40% fewer output tokens, -54% repeat file reads vs Hydrogen; Gemini Enterprise defaults executor to Hydrogen)"
         },
         "t0_orchestrator_neon": {
           "id": "gemini-pro-orchestrator-neon",
           "fallback_id": "gemini-4-neon-high",
-          "display_name": "Orchestrator (Neon -> Hydrogen)",
+          "display_name": "Orchestrator (Neon -> Helium)",
           "alias": "gemini-pro-orchestrator-neon",
           "default_effort": "high",
-          "role": "Two-phase Balanced UI Orchestrator: Gemini 4 Neon plans (-25% planning burn vs Carbon, #2 Agent Arena & Steerability, v2.35+ default High effort) -> Gemini 4 Hydrogen executes via exit_plan_mode"
+          "role": "Two-phase Balanced UI Orchestrator: Gemini 4 Neon plans (-25% planning burn vs Carbon, #2 Agent Arena & Steerability) -> Gemini Helium executes via exit_plan_mode (>40% fewer output tokens & upgraded parallel subagents)"
         },
         "t0_orchestrator_argon": {
           "id": "gemini-pro-orchestrator-argon",
           "fallback_id": "gemini-4-argon-high",
-          "display_name": "Orchestrator (Argon -> Hydrogen)",
+          "display_name": "Orchestrator (Argon -> Helium)",
           "alias": "gemini-pro-orchestrator-argon",
           "default_effort": "high",
-          "role": "Two-phase Compliance UI Orchestrator: Gemini 4 Argon plans -> Gemini 4 Hydrogen executes via exit_plan_mode"
+          "role": "Two-phase Compliance UI Orchestrator: Gemini 4 Argon plans -> Gemini Helium executes via exit_plan_mode (Hydrogen fallback)"
         },
         "t1_explorer": {
-          "id": "gemini-4-hydrogen-low",
-          "escalation_id": "gemini-4-hydrogen-medium",
-          "display_name": "Gemini 4 Hydrogen (Low/Medium)",
-          "subagent_model": "inherit_on_hydrogen_or_swarm_hydrogen_low",
+          "id": "gemini-helium-low",
+          "escalation_id": "gemini-helium-medium",
+          "display_name": "Gemini Helium (Low/Medium)",
+          "subagent_model": "inherit_on_helium_or_swarm_helium_low",
           "default_effort": "low",
-          "role": "Primary T1 Fast Explorer / Live-Ops Pre-Flight / Triage / Docs (2.5x faster, 57% vs 18.2% Terminal-Bench 4.1, >5x fewer hallucinations). Always invoke Pool 0 Linux offload bots first for deterministic telemetry. Orchestrator turns: exit_plan_mode -> Step 0 Read-Only Pre-Flight in Hydrogen (with Re-plan if: guard). Non-Orchestrator turns: swarm gemini-4-hydrogen-low (or medium for critical live production API/GSM/SMPP/bitmask checks). In <10% Reserve Mode, route T1 to frontier-orchestrate.sh --tier flash (Pool C Claude Sonnet 5.5 low -> Pool B Codex gpt-6-luna low). Gemini 3.8 Flash (Model='flash') is STRICTLY FORBIDDEN for all non-browser tasks."
+          "role": "Primary T1 Fast Explorer / Live-Ops Pre-Flight / Parallel Subagents / Triage / Docs (512K context, >40% fewer output tokens vs Hydrogen, -54% repeat file reads, cleaner parallel tool batching, flags unverified details before edits; fallback gemini-4-hydrogen-low/medium). Always invoke Pool 0 Linux offload bots first for deterministic telemetry. Orchestrator turns: exit_plan_mode -> Step 0 Read-Only Pre-Flight in Helium (with Re-plan if: guard). Non-Orchestrator turns: swarm gemini-helium-low (or medium for critical live production API/GSM/SMPP/bitmask checks). In <10% Reserve Mode, route T1 to frontier-orchestrate.sh --tier flash (Pool C Claude Sonnet 5.5 low -> Pool B Codex gpt-6-luna low). Gemini 3.8 Flash (Model='flash') is STRICTLY FORBIDDEN for all non-browser tasks."
         },
         "t2_coding": {
-          "id": "gemini-4-hydrogen-medium",
-          "fallback_id": "gemini-4-neon-medium",
-          "display_name": "Gemini 4 Hydrogen (Medium)",
+          "id": "gemini-helium-medium",
+          "fallback_id": "gemini-4-hydrogen-medium",
+          "display_name": "Gemini Helium (Medium)",
           "default_effort": "medium",
-          "supported_efforts": ["low", "medium", "high"],
-          "role": "Primary Native T2 Coding, Patch Application & Test Workhorse (replaces 3.8 Flash Executor)"
+          "supported_efforts": ["low", "medium", "high", "xhigh"],
+          "role": "Primary Native T2 Coding, Patch Application & Test Workhorse (upgrades Hydrogen with >40% fewer output tokens and -54% repeat file reads)"
         },
         "t2_neon_coding": {
           "id": "gemini-4-neon-medium",
@@ -77,11 +77,12 @@
           "role": "Balanced Native T2 Fallback for complex UI state & high steerability (#2 Steerability, -25% vs Carbon)"
         },
         "t3_refactoring": {
-          "id": "gemini-4-hydrogen-high",
-          "display_name": "Gemini 4 Hydrogen (High)",
+          "id": "gemini-helium-high",
+          "display_name": "Gemini Helium (High)",
           "fallback_id": "gemini-4-neon-high",
           "default_effort": "high",
-          "role": "Primary Native T3 Multi-File Coding, Refactoring & Integration Executor (escalates to Gemini 4 Neon High before Carbon)"
+          "supported_efforts": ["low", "medium", "high", "xhigh"],
+          "role": "Primary Native T3 Multi-File Coding, Refactoring & Integration Executor (matches Hydrogen peak intelligence at High with >40% fewer output tokens; escalates to Gemini 4 Neon High before Carbon)"
         },
         "t3_neon_specialist": {
           "id": "gemini-4-neon-high",
@@ -106,11 +107,11 @@
           "role": "T4 Deep Multi-File SWE Debugging, Complex Refactoring & High-Steerability Execution (65.2% Terminal-Bench 4.1, 0.0% shortcut rate, AA Intelligence 61)"
         },
         "t4_deep_iterative": {
-          "id": "gemini-4-hydrogen-xhigh",
+          "id": "gemini-helium-xhigh",
           "fallback_id": "gemini-4-neon-xhigh",
-          "display_name": "Gemini 4 Hydrogen xhigh",
+          "display_name": "Gemini Helium (Extra / xhigh)",
           "default_effort": "xhigh",
-          "role": "Rapid multi-step iterative debugging loops"
+          "role": "Rapid multi-step iterative debugging loops & parallel /swarm bug discovery (AA Intelligence v5.1 score 55, 2x faster at xhigh, 18.9% vs 13.5% SWE-sweep with parallel subagents)"
         },
         "t4_compliance": {
           "id": "gemini-4-argon-high",
@@ -119,18 +120,18 @@
           "role": "Enterprise compliance / formal cybersecurity specs"
         },
         "release_gatekeeper": {
-          "id": "gemini-4-hydrogen-low",
-          "fallback_id": "gemini-4-hydrogen-medium",
-          "display_name": "Gemini 4 Hydrogen (Low/Medium)",
+          "id": "gemini-helium-low",
+          "fallback_id": "gemini-helium-medium",
+          "display_name": "Gemini Helium (Low/Medium)",
           "default_effort": "low",
-          "role": "Gatekeeper & Release Execution Worker (replaces 3.8 Flash)"
+          "role": "Gatekeeper & Release Execution Worker (upgrades Hydrogen for minimal quota footprint & -54% repeat file reads)"
         },
         "browser_subagent": {
           "id": "gemini-3.8-flash-medium",
           "subagent_model": "flash",
           "browser_only": true,
           "default_effort": "medium",
-          "role": "STRICTLY BROWSER-ONLY subagent default (0.5x vision/DOM token cost; Model='inherit' on Hydrogen for complex multi-step UI flows). EXPLICITLY FORBIDDEN for T1 exploration, live-ops/production pre-flight checks, API/DB/modem/SMPP queries, worker checks, scripts, code verification, or bulk raw log scans."
+          "role": "STRICTLY BROWSER-ONLY subagent default (0.5x vision/DOM token cost; Model='inherit' on Helium/Hydrogen for complex multi-step UI flows). EXPLICITLY FORBIDDEN for T1 exploration, live-ops/production pre-flight checks, API/DB/modem/SMPP queries, worker checks, scripts, code verification, or bulk raw log scans."
         }
       }
     },
@@ -331,7 +332,7 @@
       "claude_max_turns": 10,
       "pool_b": {"model": "gpt-6.1-terra", "effort": "medium"},
       "pool_c": {"model": "claude-sonnet-5-5", "fallback": "sonnet", "effort": "medium"},
-      "pool_a_fallback": {"model": "gemini-4-hydrogen-medium", "effort": "medium"}
+      "pool_a_fallback": {"model": "gemini-helium-medium", "effort": "medium"}
     },
     "r2": {
       "primary_pool": "pool_b",

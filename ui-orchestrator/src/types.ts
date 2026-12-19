@@ -31,6 +31,112 @@ export interface SkillItem {
   repoFilePath: string;
 }
 
+export type SkillOrigin =
+  | 'core_orchestrator'
+  | 'vault'
+  | 'agy_global'
+  | 'agy_plugin'
+  | 'workspace'
+  | 'external_cli';
+
+export type SkillTargetKey = 'agy' | 'claude' | 'codex' | 'opencode';
+
+export interface SkillSecurityFinding {
+  severity: 'critical' | 'warn';
+  rule: string;
+  file: string;
+  line: number;
+  snippet: string;
+}
+
+export interface SkillSecurityReport {
+  verdict: 'safe' | 'warn' | 'blocked';
+  nonOverridable: boolean;
+  findings: SkillSecurityFinding[];
+}
+
+export interface SkillGitSource {
+  repoUrl: string;
+  branch: string;
+  subpath: string;
+  commitSha: string;
+  installedAt: string;
+  updatedAt: string;
+}
+
+export interface CatalogSkillItem {
+  id: string;
+  name: string;
+  origin: SkillOrigin;
+  originLabel: string;
+  pluginName?: string;
+  workspacePath?: string;
+  cliSource?: 'claude' | 'codex' | 'opencode';
+  description: string;
+  slashCommand: boolean;
+  enabled: boolean;
+  protected: boolean;
+  readOnly: boolean;
+  canForkToVault?: boolean;
+  canAdopt?: boolean;
+  hasScripts: boolean;
+  files: string[];
+  filePath: string;
+  dirPath: string;
+  tags: string[];
+  targets: Record<SkillTargetKey, boolean>;
+  targetStatus: Record<SkillTargetKey, string>;
+  gitSource?: SkillGitSource | null;
+  riskOverride?: boolean;
+  fleetSynced: boolean;
+  assignedWorkspaces?: string[];
+  security: SkillSecurityReport;
+  metaTokens: number;
+  bodyTokens: number;
+}
+
+export interface SkillPreset {
+  id: string;
+  label: string;
+  description: string;
+  skills: string[];
+  matchTags?: string[];
+  targets: SkillTargetKey[];
+}
+
+export interface SkillsManagerState {
+  vaultDir: string;
+  globalSkillsJsonFile: string;
+  settings: {
+    linkMode: 'auto' | 'symlink' | 'copy';
+    targetPaths: Record<'claude' | 'codex' | 'opencode', string>;
+    effectiveTargetPaths: Record<'claude' | 'codex' | 'opencode', string>;
+  };
+  summary: {
+    totalCatalog: number;
+    vaultCount: number;
+    activeByTarget: Record<SkillTargetKey, number>;
+    fleetSyncedCount: number;
+    unmanagedCliCount: number;
+    activeAgyMetaTokens: number;
+    activeAgyBodyTokens: number;
+    rulesBudgetTokens: number;
+    securityCounts: { safe: number; warn: number; blocked: number };
+  };
+  items: CatalogSkillItem[];
+  presets: SkillPreset[];
+  workspaceAssignments: Record<string, string[]>;
+}
+
+export interface ModelOption {
+  value: string;
+  label: string;
+  group?: string;
+  browserOnly?: boolean;
+}
+
+export type ModelCatalog = Record<'pool_a' | 'pool_a_plus' | 'pool_b' | 'pool_c' | 'pool_d', ModelOption[]>;
+
 export interface CliPoolInfo {
   id: string;
   cli: string;
@@ -38,9 +144,31 @@ export interface CliPoolInfo {
   installed: boolean;
   path: string;
   version: string;
+  installedSemver?: string;
+  latestVersion?: string | null;
+  updateAvailable?: boolean;
+  installMethod?: string;
   authStatus: string;
   authCommand: string;
   manualOnly?: boolean;
+}
+
+export interface CliUpgradeResultItem {
+  cli: string;
+  status: string;
+  method: string;
+  beforeVersion: string;
+  afterVersion: string;
+  latestVersion?: string | null;
+  ok: boolean;
+  message: string;
+}
+
+export interface CliUpgradeSummary {
+  timestamp: string;
+  ok: boolean;
+  quiet: boolean;
+  results: CliUpgradeResultItem[];
 }
 
 export interface CooldownEntry {
@@ -144,13 +272,16 @@ export interface DashboardState {
       five_hour_token_budget: number;
     };
   };
+  modelCatalog?: ModelCatalog;
   skills: SkillItem[];
+  skillsManager?: SkillsManagerState;
   siblingPlugins: Array<{ dir: string; name: string; displayName: string; version: string; description: string }>;
   clis: {
     checkedAt: string;
     deep: boolean;
     tools: { node: string; git: boolean; jq: boolean; curl: boolean };
     pools: Record<string, CliPoolInfo>;
+    lastUpgradeSummary?: CliUpgradeSummary | null;
   };
   quota: {
     budgetScriptFound: boolean;

@@ -251,6 +251,9 @@ export const App: React.FC = () => {
           <div className="kpi-k">Skills Ενεργά</div>
           <div className="kpi-v">
             {activeSkills}/{state.skills.length}
+            {state.skillsManager?.summary?.vaultCount
+              ? ` · ${state.skillsManager.summary.vaultCount} Vault`
+              : ''}
           </div>
         </div>
         <div className="kpi">

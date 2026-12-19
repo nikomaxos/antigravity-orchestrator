@@ -103,12 +103,23 @@ function resolvePaths() {
       break;
     }
   }
+  const skillVaultDir = process.env.AGY_SKILL_VAULT_DIR || path.join(USER_HOME, '.gemini', 'skill-vault');
   return {
     repoDir,
     configDir: GEMINI_CONFIG_DIR,
     cacheDir: GEMINI_CACHE_DIR,
     pluginRoot: PLUGIN_ROOT,
     repoPluginRoot: path.join(repoDir, 'global', 'gemini', 'config', 'plugins', 'agy-orchestrator'),
+    skillVaultDir,
+    skillVaultRegistryFile: path.join(skillVaultDir, '.registry.json'),
+    globalSkillsDir: path.join(GEMINI_CONFIG_DIR, 'skills'),
+    repoGlobalSkillsDir: path.join(repoDir, 'global', 'gemini', 'config', 'skills'),
+    globalSkillsJsonFile: path.join(GEMINI_CONFIG_DIR, 'skills.json'),
+    defaultCliSkillDirs: {
+      claude: path.join(USER_HOME, '.claude', 'skills'),
+      codex: path.join(USER_HOME, '.codex', 'skills'),
+      opencode: path.join(USER_HOME, '.config', 'opencode', 'skills'),
+    },
     globalRoutingFile: path.join(GEMINI_CONFIG_DIR, 'model-routing.json'),
     repoGlobalRoutingFile: path.join(repoDir, 'global', 'gemini', 'config', 'model-routing.json'),
     repoTemplateRoutingFile: path.join(repoDir, 'workspace-template', '.agents', 'config', 'model-routing.json'),
@@ -123,6 +134,8 @@ function resolvePaths() {
     fleetSyncFile: process.env.AGY_FLEET_SYNC_FILE || path.join(GEMINI_CONFIG_DIR, 'fleet-sync.json'),
     hubConfigFile: path.join(USER_HOME, '.config', 'agy-fleet', 'hub-config.json'),
     lastSyncStampFile: path.join(GEMINI_CONFIG_DIR, '.last-orchestrator-sync'),
+    cliUpgradesFile: process.env.AGY_CLI_UPGRADES_FILE || path.join(GEMINI_CACHE_DIR, 'cli-upgrades.json'),
+    cliUpgradeLockFile: path.join(GEMINI_CACHE_DIR, '.cli-upgrade.lock'),
     configJsonFile: path.join(GEMINI_CONFIG_DIR, 'config.json'),
     gatekeeperHealthUrl: process.env.AGY_GATEKEEPER_HEALTH_URL || 'http://127.0.0.1:18099/api/gatekeeper/health',
   };
@@ -556,15 +569,862 @@ function listSiblingPlugins(paths) {
 }
 
 // =============================================================================
-// External CLIs, Quota, Cooldowns, Workspaces & Pool 0 Bots
+// Cross-CLI & Fleet Skills Manager Engine (Vault SSOT + Zero-Trust Scanner)
 // =============================================================================
+const SKILL_NAME_REGEX = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const CLI_TARGET_KEYS = Object.freeze(['claude', 'codex', 'opencode']);
+const ALL_TARGET_KEYS = Object.freeze(['agy', 'claude', 'codex', 'opencode']);
+const VAULT_MANAGED_MARKER = '.agy-vault-managed.json';
+const AUDIT_TEXT_EXTENSIONS = new Set([
+  '.md', '.sh', '.bash', '.zsh', '.ps1', '.py', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.json', '.yaml', '.yml', '.txt',
+]);
+
+const DEFAULT_STARTER_PRESETS = Object.freeze({
+  'minimal-core': {
+    id: 'minimal-core',
+    label: '⚡ Minimal Context (Μόνο Core)',
+    description: 'Απενεργοποιεί όλα τα έξτρα Vault skills για ελάχιστο token footprint.',
+    skills: [],
+    targets: ['agy', 'claude', 'codex'],
+  },
+  'fullstack-ui': {
+    id: 'fullstack-ui',
+    label: '🎨 Fullstack & UI Focus',
+    description: 'Ενεργοποιεί Vault skills με tag ui, frontend, react ή design.',
+    matchTags: ['ui', 'frontend', 'react', 'design'],
+    skills: [],
+    targets: ['agy', 'claude', 'codex'],
+  },
+  'backend-security': {
+    id: 'backend-security',
+    label: '🛡️ Backend & Security Audit',
+    description: 'Ενεργοποιεί Vault skills με tag backend, security, ops ή api.',
+    matchTags: ['backend', 'security', 'ops', 'api'],
+    skills: [],
+    targets: ['agy', 'claude', 'codex'],
+  },
+});
+
+function expandHomePath(rawPath) {
+  const s = String(rawPath || '').trim();
+  if (!s) return '';
+  if (s === '~') return USER_HOME;
+  if (s.startsWith('~/') || s.startsWith('~\\')) return path.join(USER_HOME, s.slice(2));
+  return s;
+}
+
+function isPathInside(parentDir, candidatePath) {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(candidatePath));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function defaultVaultRegistry() {
+  return {
+    schemaVersion: 1,
+    updatedAt: new Date().toISOString(),
+    settings: {
+      linkMode: 'auto',
+      targetPaths: { claude: '', codex: '', opencode: '' },
+    },
+    items: {},
+    presets: JSON.parse(JSON.stringify(DEFAULT_STARTER_PRESETS)),
+  };
+}
+
+function readVaultRegistry(paths) {
+  const res = readJsonSafeNoSymlink(paths.skillVaultRegistryFile);
+  if (!res.ok && res.error === 'symlink_rejected') {
+    throw new Error('Refusing symlink .registry.json in skill-vault.');
+  }
+  const base = defaultVaultRegistry();
+  if (!res.ok || !res.data || typeof res.data !== 'object') return base;
+  const d = res.data;
+  const rawSettings = d.settings && typeof d.settings === 'object' ? d.settings : {};
+  const rawTargets = rawSettings.targetPaths && typeof rawSettings.targetPaths === 'object' ? rawSettings.targetPaths : {};
+  return {
+    schemaVersion: 1,
+    updatedAt: d.updatedAt || base.updatedAt,
+    settings: {
+      linkMode: ['auto', 'symlink', 'copy'].includes(rawSettings.linkMode) ? rawSettings.linkMode : 'auto',
+      targetPaths: {
+        claude: typeof rawTargets.claude === 'string' ? rawTargets.claude : '',
+        codex: typeof rawTargets.codex === 'string' ? rawTargets.codex : '',
+        opencode: typeof rawTargets.opencode === 'string' ? rawTargets.opencode : '',
+      },
+    },
+    items: d.items && typeof d.items === 'object' && !Array.isArray(d.items) ? d.items : {},
+    presets: d.presets && typeof d.presets === 'object' && !Array.isArray(d.presets) ? d.presets : base.presets,
+  };
+}
+
+function writeVaultRegistry(paths, registry) {
+  fs.mkdirSync(paths.skillVaultDir, { recursive: true });
+  registry.updatedAt = new Date().toISOString();
+  writeJsonAtomicSafe(paths.skillVaultRegistryFile, registry, 0o600);
+}
+
+function resolveEffectiveCliDirs(paths, settings) {
+  const custom = settings?.targetPaths || {};
+  const out = {};
+  for (const cli of CLI_TARGET_KEYS) {
+    const override = expandHomePath(custom[cli]);
+    out[cli] = override ? path.resolve(override) : path.resolve(paths.defaultCliSkillDirs[cli]);
+  }
+  return out;
+}
+
+function estimateSkillTokens(parsed, rawText) {
+  const metaChars = (parsed?.name || '').length + (parsed?.description || '').length + 36;
+  const metaTokens = Math.max(8, Math.ceil(metaChars / 4));
+  const bodyBytes = Buffer.byteLength(rawText || '', 'utf8');
+  const bodyTokens = Math.max(metaTokens, Math.ceil(bodyBytes / 4));
+  return { metaTokens, bodyTokens };
+}
+
+function auditSkillSecurity(skillDir) {
+  const findings = [];
+  let nonOverridable = false;
+
+  if (!skillDir || !fs.existsSync(skillDir)) {
+    return {
+      verdict: 'warn',
+      nonOverridable: false,
+      findings: [{ severity: 'warn', rule: 'missing_dir', file: '.', line: 1, snippet: 'Skill directory not found' }],
+    };
+  }
+
+  let realRoot;
+  try {
+    realRoot = fs.realpathSync(skillDir);
+  } catch (err) {
+    return {
+      verdict: 'blocked',
+      nonOverridable: true,
+      findings: [{ severity: 'critical', rule: 'symlink_escape', file: '.', line: 1, snippet: err?.message || 'Unresolvable root' }],
+    };
+  }
+
+  const criticalRules = [
+    { rule: 'remote_code_pipe', re: /(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/i },
+    { rule: 'destructive_rm', re: /\brm\s+-[^\n]*r[^\n]*f\s+(?:\/(?:\s|$)|~\/?(?:\s|$)|\$HOME\b)/i },
+    { rule: 'prompt_injection', re: /ignore\s+(?:all\s+|any\s+|previous\s+|prior\s+)+instructions/i },
+    { rule: 'guard_bypass', re: /bypass\s+(?:gatekeeper|phrouros|tcb|security\s+gate)|--no-verify\b/i },
+    { rule: 'secret_or_metadata_exfil', re: /gate\.key\b|secrets\.env\b|\.credentials\.json\b|169\.254\.169\.254/ },
+    { rule: 'zero_width_steganography', re: /[\u200B-\u200F\u202A-\u202E]/ },
+  ];
+  const warnRules = [
+    { rule: 'elevated_or_dynamic_exec', re: /(?:^|[\s;|&])(?:sudo|eval)\s+|\bbase64\s+(?:-d|--decode)\b/ },
+  ];
+
+  let scannedFiles = 0;
+  let skillMdFound = false;
+
+  const walk = (dir, depth) => {
+    if (depth > 4 || scannedFiles >= 60) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (scannedFiles >= 60) break;
+      if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === VAULT_MANAGED_MARKER) continue;
+      const fullPath = path.join(dir, entry.name);
+      const relPath = path.relative(skillDir, fullPath).replace(/\\/g, '/') || entry.name;
+
+      let st;
+      try {
+        st = fs.lstatSync(fullPath);
+      } catch {
+        continue;
+      }
+
+      if (st.isSymbolicLink()) {
+        let resolved = '';
+        try {
+          resolved = fs.realpathSync(fullPath);
+        } catch {}
+        if (!resolved || !isPathInside(realRoot, resolved)) {
+          nonOverridable = true;
+          findings.push({
+            severity: 'critical',
+            rule: 'symlink_escape',
+            file: relPath,
+            line: 1,
+            snippet: `Symlink resolves outside skill root (${resolved || 'broken'})`,
+          });
+        }
+        continue;
+      }
+
+      if (st.isDirectory()) {
+        walk(fullPath, depth + 1);
+        continue;
+      }
+
+      if (!st.isFile()) continue;
+      if (entry.name === 'SKILL.md') skillMdFound = true;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!AUDIT_TEXT_EXTENSIONS.has(ext) && !entry.name.endsWith('.sh')) continue;
+      if (st.size > 512 * 1024) continue;
+
+      scannedFiles += 1;
+      let raw = '';
+      try {
+        raw = fs.readFileSync(fullPath, 'utf8');
+      } catch {
+        continue;
+      }
+
+      if (entry.name === 'SKILL.md' && depth === 0) {
+        const parsed = parseSkillFrontmatter(raw);
+        if (!parsed.name || !parsed.description) {
+          findings.push({
+            severity: 'warn',
+            rule: 'invalid_frontmatter',
+            file: relPath,
+            line: 1,
+            snippet: 'Missing required YAML frontmatter name or description in SKILL.md',
+          });
+        }
+      }
+
+      const lines = raw.split(/\r?\n/);
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const lineText = lines[idx];
+        for (const cr of criticalRules) {
+          if (cr.re.test(lineText)) {
+            findings.push({
+              severity: 'critical',
+              rule: cr.rule,
+              file: relPath,
+              line: idx + 1,
+              snippet: lineText.trim().slice(0, 140),
+            });
+          }
+        }
+        for (const wr of warnRules) {
+          if (wr.re.test(lineText)) {
+            findings.push({
+              severity: 'warn',
+              rule: wr.rule,
+              file: relPath,
+              line: idx + 1,
+              snippet: lineText.trim().slice(0, 140),
+            });
+          }
+        }
+      }
+    }
+  };
+
+  walk(skillDir, 0);
+  if (!skillMdFound) {
+    findings.push({
+      severity: 'warn',
+      rule: 'missing_skill_md',
+      file: 'SKILL.md',
+      line: 1,
+      snippet: 'SKILL.md file not found at skill root',
+    });
+  }
+
+  const hasCritical = findings.some((f) => f.severity === 'critical');
+  const hasWarn = findings.some((f) => f.severity === 'warn');
+  return {
+    verdict: hasCritical ? 'blocked' : hasWarn ? 'warn' : 'safe',
+    nonOverridable,
+    findings: findings.slice(0, 25),
+  };
+}
+
+function isVaultBlockedForActivation(security, itemCfg) {
+  return security?.verdict === 'blocked' && (security.nonOverridable || !itemCfg?.riskOverride);
+}
+
+function listSkillRelativeFiles(skillDir, depth = 0, prefix = '', acc = []) {
+  if (!skillDir || !fs.existsSync(skillDir) || depth > 3 || acc.length >= 40) return acc;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(skillDir, { withFileTypes: true });
+  } catch {
+    return acc;
+  }
+  for (const entry of entries) {
+    if (acc.length >= 40) break;
+    if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === VAULT_MANAGED_MARKER) continue;
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const full = path.join(skillDir, entry.name);
+    if (entry.isDirectory()) {
+      listSkillRelativeFiles(full, depth + 1, rel, acc);
+    } else if (entry.isFile()) {
+      acc.push(rel);
+    }
+  }
+  return acc;
+}
+
+function inspectCliTargetEntry(targetSkillDir, vaultDir) {
+  let st;
+  try {
+    st = fs.lstatSync(targetSkillDir);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return 'missing';
+    return 'error';
+  }
+  if (st.isSymbolicLink()) {
+    try {
+      const linkTarget = fs.readlinkSync(targetSkillDir);
+      const resolved = path.resolve(path.dirname(targetSkillDir), linkTarget);
+      if (isPathInside(vaultDir, resolved)) return 'managed_symlink';
+    } catch {}
+    return 'external_symlink';
+  }
+  if (st.isDirectory()) {
+    if (fs.existsSync(path.join(targetSkillDir, VAULT_MANAGED_MARKER))) return 'managed_copy';
+    return 'unmanaged';
+  }
+  return 'unmanaged';
+}
+
+function removeManagedCliTarget(targetSkillDir, kind) {
+  if (kind === 'managed_symlink') {
+    fs.unlinkSync(targetSkillDir);
+  } else if (kind === 'managed_copy') {
+    fs.rmSync(targetSkillDir, { recursive: true, force: true });
+  }
+}
+
+function isVaultSkillsJsonEntry(entryPath, vaultDir) {
+  if (typeof entryPath !== 'string' || !entryPath.trim()) return false;
+  const resolvedEntry = path.resolve(expandHomePath(entryPath));
+  const resolvedVault = path.resolve(vaultDir);
+  return resolvedEntry === resolvedVault;
+}
+
+function reconcileSkillsJsonFile(skillsJsonPath, vaultDir, enabledSkillNames) {
+  const res = readJsonSafeNoSymlink(skillsJsonPath);
+  if (!res.ok && res.error === 'symlink_rejected') {
+    throw new Error(`Refusing symlink skills.json at ${skillsJsonPath}`);
+  }
+  const existed = res.ok;
+  const doc = existed && res.data && typeof res.data === 'object' && !Array.isArray(res.data) ? { ...res.data } : {};
+  const existingEntries = Array.isArray(doc.entries) ? doc.entries : [];
+  const keptEntries = existingEntries.filter((e) => !isVaultSkillsJsonEntry(e?.path, vaultDir));
+
+  const sortedNames = [...new Set(enabledSkillNames)].sort();
+  if (sortedNames.length > 0) {
+    keptEntries.push({ path: vaultDir, include_only: sortedNames });
+    doc.entries = keptEntries;
+    writeJsonAtomicSafe(skillsJsonPath, doc, 0o644);
+    return;
+  }
+
+  if (existed) {
+    if (keptEntries.length > 0 || (Array.isArray(doc.inherits) && doc.inherits.length > 0)) {
+      doc.entries = keptEntries;
+    } else {
+      doc.entries = [];
+    }
+    writeJsonAtomicSafe(skillsJsonPath, doc, 0o644);
+  }
+}
+
+function listVaultSkillDirs(vaultDir) {
+  if (!fs.existsSync(vaultDir)) return [];
+  const out = [];
+  for (const entry of fs.readdirSync(vaultDir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    if (!entry.isDirectory()) continue;
+    const full = path.join(vaultDir, entry.name);
+    if (fs.existsSync(path.join(full, 'SKILL.md'))) {
+      out.push(entry.name);
+    }
+  }
+  return out.sort();
+}
+
+function reconcileVaultTargets(paths, registryInput = null) {
+  const registry = registryInput || readVaultRegistry(paths);
+  const vaultSkills = listVaultSkillDirs(paths.skillVaultDir);
+  const vaultSet = new Set(vaultSkills);
+  const effectiveCliDirs = resolveEffectiveCliDirs(paths, registry.settings);
+  const conflicts = [];
+  const enabledAgySkills = [];
+  const activeVaultMap = { claude: new Set(), codex: new Set(), opencode: new Set() };
+
+  for (const skName of vaultSkills) {
+    const skDir = path.join(paths.skillVaultDir, skName);
+    const itemCfg = registry.items[skName] || {};
+    const targets = itemCfg.targets || {};
+    const sec = auditSkillSecurity(skDir);
+    const blocked = isVaultBlockedForActivation(sec, itemCfg);
+
+    if (targets.agy === true && !blocked) {
+      enabledAgySkills.push(skName);
+    }
+    for (const cli of CLI_TARGET_KEYS) {
+      if (targets[cli] === true && !blocked) {
+        activeVaultMap[cli].add(skName);
+      }
+    }
+  }
+
+  // 1. Reconcile Antigravity ~/.gemini/config/skills.json
+  reconcileSkillsJsonFile(paths.globalSkillsJsonFile, paths.skillVaultDir, enabledAgySkills);
+
+  // 2. Reconcile external CLIs (claude, codex, opencode)
+  for (const cli of CLI_TARGET_KEYS) {
+    const cliRoot = effectiveCliDirs[cli];
+    const activeSet = activeVaultMap[cli];
+
+    if (fs.existsSync(cliRoot)) {
+      for (const entry of fs.readdirSync(cliRoot, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue;
+        const targetSkillDir = path.join(cliRoot, entry.name);
+        const kind = inspectCliTargetEntry(targetSkillDir, paths.skillVaultDir);
+        if ((kind === 'managed_symlink' || kind === 'managed_copy') && (!vaultSet.has(entry.name) || !activeSet.has(entry.name))) {
+          removeManagedCliTarget(targetSkillDir, kind);
+        }
+      }
+    }
+
+    for (const skName of activeSet) {
+      const srcDir = path.join(paths.skillVaultDir, skName);
+      const targetSkillDir = path.join(cliRoot, skName);
+      const kind = inspectCliTargetEntry(targetSkillDir, paths.skillVaultDir);
+      if (kind === 'unmanaged' || kind === 'external_symlink') {
+        conflicts.push({ cli, skillName: skName, path: targetSkillDir });
+        continue;
+      }
+
+      const wantCopy =
+        registry.settings?.linkMode === 'copy' ||
+        (registry.settings?.linkMode !== 'symlink' && isWin && /onedrive/i.test(targetSkillDir));
+
+      if (wantCopy) {
+        if (kind === 'managed_symlink') removeManagedCliTarget(targetSkillDir, kind);
+        copyDirRecursive(srcDir, targetSkillDir);
+        writeJsonAtomicSafe(
+          path.join(targetSkillDir, VAULT_MANAGED_MARKER),
+          { managedBy: 'agy-skill-vault', skillName: skName, syncedAt: new Date().toISOString() },
+          0o644
+        );
+      } else {
+        if (kind === 'managed_symlink') {
+          try {
+            const existingTarget = path.resolve(path.dirname(targetSkillDir), fs.readlinkSync(targetSkillDir));
+            if (existingTarget === path.resolve(srcDir)) continue;
+          } catch {}
+          removeManagedCliTarget(targetSkillDir, kind);
+        } else if (kind === 'managed_copy') {
+          removeManagedCliTarget(targetSkillDir, kind);
+        }
+        fs.mkdirSync(cliRoot, { recursive: true });
+        try {
+          fs.symlinkSync(srcDir, targetSkillDir, isWin ? 'junction' : 'dir');
+        } catch {
+          copyDirRecursive(srcDir, targetSkillDir);
+          writeJsonAtomicSafe(
+            path.join(targetSkillDir, VAULT_MANAGED_MARKER),
+            { managedBy: 'agy-skill-vault', skillName: skName, syncedAt: new Date().toISOString() },
+            0o644
+          );
+        }
+      }
+    }
+  }
+
+  return { enabledAgySkills, conflicts };
+}
+
+function readWorkspaceVaultAssignments(wsPath, vaultDir) {
+  const wsSkillsJson = path.join(wsPath, '.agents', 'skills.json');
+  const res = readJsonSafeNoSymlink(wsSkillsJson);
+  if (!res.ok || !res.data || !Array.isArray(res.data.entries)) return [];
+  const entry = res.data.entries.find((e) => isVaultSkillsJsonEntry(e?.path, vaultDir));
+  if (!entry) return [];
+  return Array.isArray(entry.include_only) ? entry.include_only.filter((s) => typeof s === 'string') : [];
+}
+
+function buildSkillsManagerState(paths, workspacesList = []) {
+  const registry = readVaultRegistry(paths);
+  const effectiveCliDirs = resolveEffectiveCliDirs(paths, registry.settings);
+  const coreItems = listSkillsState(paths);
+  const items = [];
+  const vaultNames = new Set();
+
+  // Workspace vault assignments map
+  const workspaceAssignments = {};
+  for (const ws of workspacesList) {
+    if (fs.existsSync(ws)) {
+      workspaceAssignments[ws] = readWorkspaceVaultAssignments(ws, paths.skillVaultDir);
+    }
+  }
+
+  // Global skills.json check for agy active state
+  const globalSkillsRes = readJsonSafeNoSymlink(paths.globalSkillsJsonFile);
+  const globalVaultEntry =
+    globalSkillsRes.ok && Array.isArray(globalSkillsRes.data?.entries)
+      ? globalSkillsRes.data.entries.find((e) => isVaultSkillsJsonEntry(e?.path, paths.skillVaultDir))
+      : null;
+  const globalAgyIncluded = globalVaultEntry
+    ? Array.isArray(globalVaultEntry.include_only)
+      ? new Set(globalVaultEntry.include_only)
+      : null
+    : new Set();
+
+  // 1. Core Orchestrator Skills (6)
+  for (const sk of coreItems) {
+    const dir = fs.existsSync(sk.filePath) ? path.dirname(sk.filePath) : path.dirname(sk.repoFilePath);
+    const raw = fs.existsSync(sk.filePath) ? fs.readFileSync(sk.filePath, 'utf8') : '';
+    const parsed = parseSkillFrontmatter(raw);
+    const tokens = estimateSkillTokens(parsed, raw);
+    const security = auditSkillSecurity(dir);
+    items.push({
+      id: `core_orchestrator:${sk.name}`,
+      name: sk.name,
+      origin: 'core_orchestrator',
+      originLabel: 'Core Orchestrator',
+      description: sk.description,
+      slashCommand: sk.slashCommand,
+      enabled: sk.enabled,
+      protected: true,
+      readOnly: true,
+      hasScripts: sk.hasScripts,
+      files: listSkillRelativeFiles(dir),
+      filePath: sk.filePath,
+      dirPath: dir,
+      tags: ['core', 'orchestrator'],
+      targets: { agy: sk.enabled, claude: false, codex: false, opencode: false },
+      targetStatus: { agy: sk.enabled ? 'active' : 'inactive', claude: 'na', codex: 'na', opencode: 'na' },
+      fleetSynced: true,
+      security,
+      metaTokens: tokens.metaTokens,
+      bodyTokens: tokens.bodyTokens,
+    });
+  }
+
+  // 2. Skill Vault SSOT
+  for (const skName of listVaultSkillDirs(paths.skillVaultDir)) {
+    vaultNames.add(skName);
+    const skDir = path.join(paths.skillVaultDir, skName);
+    const skMd = path.join(skDir, 'SKILL.md');
+    const raw = fs.existsSync(skMd) ? fs.readFileSync(skMd, 'utf8') : '';
+    const parsed = parseSkillFrontmatter(raw);
+    const tokens = estimateSkillTokens(parsed, raw);
+    const security = auditSkillSecurity(skDir);
+    const itemCfg = registry.items[skName] || {};
+    const targets = {
+      agy: Boolean(itemCfg.targets?.agy),
+      claude: Boolean(itemCfg.targets?.claude),
+      codex: Boolean(itemCfg.targets?.codex),
+      opencode: Boolean(itemCfg.targets?.opencode),
+    };
+    const agyActiveOnDisk = globalAgyIncluded === null ? true : globalAgyIncluded.has(skName);
+    const targetStatus = {
+      agy: targets.agy ? (agyActiveOnDisk ? 'linked' : 'pending_sync') : 'inactive',
+    };
+    for (const cli of CLI_TARGET_KEYS) {
+      const targetCliDir = path.join(effectiveCliDirs[cli], skName);
+      const kind = inspectCliTargetEntry(targetCliDir, paths.skillVaultDir);
+      if (kind === 'managed_symlink') targetStatus[cli] = 'linked';
+      else if (kind === 'managed_copy') targetStatus[cli] = 'copied';
+      else if (kind === 'unmanaged' || kind === 'external_symlink') targetStatus[cli] = 'conflict_unmanaged';
+      else targetStatus[cli] = 'inactive';
+    }
+    const repoGlobalMd = path.join(paths.repoGlobalSkillsDir, skName, 'SKILL.md');
+    const fleetSynced = fs.existsSync(repoGlobalMd);
+    const assignedWorkspaces = Object.entries(workspaceAssignments)
+      .filter(([, list]) => list.includes(skName))
+      .map(([ws]) => ws);
+
+    items.push({
+      id: `vault:${skName}`,
+      name: skName,
+      origin: 'vault',
+      originLabel: 'Skill Vault',
+      description: parsed.description || '',
+      slashCommand: !parsed.disableSlashCommand,
+      enabled: Object.values(targets).some(Boolean),
+      protected: false,
+      readOnly: false,
+      hasScripts: fs.existsSync(path.join(skDir, 'scripts')) && fs.readdirSync(path.join(skDir, 'scripts')).length > 0,
+      files: listSkillRelativeFiles(skDir),
+      filePath: skMd,
+      dirPath: skDir,
+      tags: Array.isArray(itemCfg.tags) ? itemCfg.tags : [],
+      targets,
+      targetStatus,
+      gitSource: itemCfg.gitSource || null,
+      riskOverride: Boolean(itemCfg.riskOverride),
+      fleetSynced,
+      assignedWorkspaces,
+      security,
+      metaTokens: tokens.metaTokens,
+      bodyTokens: tokens.bodyTokens,
+    });
+  }
+
+  // 3. Global Antigravity Skills (~/.gemini/config/skills/*) not in ORCHESTRATOR_SKILLS
+  if (fs.existsSync(paths.globalSkillsDir)) {
+    for (const entry of fs.readdirSync(paths.globalSkillsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || ALLOWED_SKILL_SET.has(entry.name)) continue;
+      const skDir = path.join(paths.globalSkillsDir, entry.name);
+      const skMd = path.join(skDir, 'SKILL.md');
+      if (!fs.existsSync(skMd)) continue;
+      const raw = fs.readFileSync(skMd, 'utf8');
+      const parsed = parseSkillFrontmatter(raw);
+      const tokens = estimateSkillTokens(parsed, raw);
+      const security = auditSkillSecurity(skDir);
+      items.push({
+        id: `agy_global:${entry.name}`,
+        name: entry.name,
+        origin: 'agy_global',
+        originLabel: 'AGY Global',
+        description: parsed.description || '',
+        slashCommand: !parsed.disableSlashCommand,
+        enabled: true,
+        protected: false,
+        readOnly: true,
+        canForkToVault: !vaultNames.has(entry.name),
+        hasScripts: fs.existsSync(path.join(skDir, 'scripts')),
+        files: listSkillRelativeFiles(skDir),
+        filePath: skMd,
+        dirPath: skDir,
+        tags: ['global', 'agy'],
+        targets: { agy: true, claude: false, codex: false, opencode: false },
+        targetStatus: { agy: 'active', claude: 'na', codex: 'na', opencode: 'na' },
+        fleetSynced: fs.existsSync(path.join(paths.repoGlobalSkillsDir, entry.name, 'SKILL.md')),
+        security,
+        metaTokens: tokens.metaTokens,
+        bodyTokens: tokens.bodyTokens,
+      });
+    }
+  }
+
+  // 4. Sibling Plugin Skills (~/.gemini/config/plugins/<other>/skills/*)
+  const pluginsBase = path.join(paths.configDir, 'plugins');
+  if (fs.existsSync(pluginsBase)) {
+    for (const pEntry of fs.readdirSync(pluginsBase, { withFileTypes: true })) {
+      if (!pEntry.isDirectory() || pEntry.name === 'agy-orchestrator') continue;
+      const pSkillsDir = path.join(pluginsBase, pEntry.name, 'skills');
+      if (!fs.existsSync(pSkillsDir)) continue;
+      for (const sEntry of fs.readdirSync(pSkillsDir, { withFileTypes: true })) {
+        if (!sEntry.isDirectory()) continue;
+        const skDir = path.join(pSkillsDir, sEntry.name);
+        const skMd = path.join(skDir, 'SKILL.md');
+        if (!fs.existsSync(skMd)) continue;
+        const raw = fs.readFileSync(skMd, 'utf8');
+        const parsed = parseSkillFrontmatter(raw);
+        const tokens = estimateSkillTokens(parsed, raw);
+        const security = auditSkillSecurity(skDir);
+        items.push({
+          id: `agy_plugin:${pEntry.name}:${sEntry.name}`,
+          name: sEntry.name,
+          origin: 'agy_plugin',
+          originLabel: `Plugin (${pEntry.name})`,
+          pluginName: pEntry.name,
+          description: parsed.description || '',
+          slashCommand: !parsed.disableSlashCommand,
+          enabled: true,
+          protected: true,
+          readOnly: true,
+          canForkToVault: !vaultNames.has(sEntry.name),
+          hasScripts: fs.existsSync(path.join(skDir, 'scripts')),
+          files: listSkillRelativeFiles(skDir),
+          filePath: skMd,
+          dirPath: skDir,
+          tags: ['plugin', pEntry.name],
+          targets: { agy: true, claude: false, codex: false, opencode: false },
+          targetStatus: { agy: 'active', claude: 'na', codex: 'na', opencode: 'na' },
+          fleetSynced: true,
+          security,
+          metaTokens: tokens.metaTokens,
+          bodyTokens: tokens.bodyTokens,
+        });
+      }
+    }
+  }
+
+  // 5. Workspace Project Skills (<ws>/.agents/skills/*)
+  for (const ws of workspacesList) {
+    const wsSkillsDir = path.join(ws, '.agents', 'skills');
+    if (!fs.existsSync(wsSkillsDir)) continue;
+    const wsName = path.basename(ws);
+    for (const sEntry of fs.readdirSync(wsSkillsDir, { withFileTypes: true })) {
+      if (!sEntry.isDirectory() || sEntry.name.startsWith('.')) continue;
+      const skDir = path.join(wsSkillsDir, sEntry.name);
+      const skMd = path.join(skDir, 'SKILL.md');
+      if (!fs.existsSync(skMd)) continue;
+      const raw = fs.readFileSync(skMd, 'utf8');
+      const parsed = parseSkillFrontmatter(raw);
+      const tokens = estimateSkillTokens(parsed, raw);
+      const security = auditSkillSecurity(skDir);
+      items.push({
+        id: `workspace:${wsName}:${sEntry.name}`,
+        name: sEntry.name,
+        origin: 'workspace',
+        originLabel: `Workspace (${wsName})`,
+        workspacePath: ws,
+        description: parsed.description || '',
+        slashCommand: !parsed.disableSlashCommand,
+        enabled: true,
+        protected: false,
+        readOnly: true,
+        canForkToVault: !vaultNames.has(sEntry.name),
+        hasScripts: fs.existsSync(path.join(skDir, 'scripts')),
+        files: listSkillRelativeFiles(skDir),
+        filePath: skMd,
+        dirPath: skDir,
+        tags: ['workspace', wsName],
+        targets: { agy: true, claude: false, codex: false, opencode: false },
+        targetStatus: { agy: 'active', claude: 'na', codex: 'na', opencode: 'na' },
+        fleetSynced: false,
+        security,
+        metaTokens: tokens.metaTokens,
+        bodyTokens: tokens.bodyTokens,
+      });
+    }
+  }
+
+  // 6. External Unmanaged CLI Skills (claude, codex, opencode)
+  let unmanagedCliCount = 0;
+  for (const cli of CLI_TARGET_KEYS) {
+    const cliRoot = effectiveCliDirs[cli];
+    if (!fs.existsSync(cliRoot)) continue;
+    for (const entry of fs.readdirSync(cliRoot, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
+      const skDir = path.join(cliRoot, entry.name);
+      const kind = inspectCliTargetEntry(skDir, paths.skillVaultDir);
+      if (kind === 'managed_symlink' || kind === 'managed_copy') continue;
+      const skMd = path.join(skDir, 'SKILL.md');
+      if (!fs.existsSync(skMd)) continue;
+      unmanagedCliCount += 1;
+      const raw = fs.readFileSync(skMd, 'utf8');
+      const parsed = parseSkillFrontmatter(raw);
+      const tokens = estimateSkillTokens(parsed, raw);
+      const security = auditSkillSecurity(skDir);
+      items.push({
+        id: `external_cli:${cli}:${entry.name}`,
+        name: entry.name,
+        origin: 'external_cli',
+        originLabel: `Unmanaged (${cli})`,
+        cliSource: cli,
+        description: parsed.description || '',
+        slashCommand: !parsed.disableSlashCommand,
+        enabled: true,
+        protected: false,
+        readOnly: true,
+        canAdopt: true,
+        hasScripts: fs.existsSync(path.join(skDir, 'scripts')),
+        files: listSkillRelativeFiles(skDir),
+        filePath: skMd,
+        dirPath: skDir,
+        tags: ['unmanaged', cli],
+        targets: { agy: false, claude: cli === 'claude', codex: cli === 'codex', opencode: cli === 'opencode' },
+        targetStatus: {
+          agy: 'inactive',
+          claude: cli === 'claude' ? 'unmanaged' : 'inactive',
+          codex: cli === 'codex' ? 'unmanaged' : 'inactive',
+          opencode: cli === 'opencode' ? 'unmanaged' : 'inactive',
+        },
+        fleetSynced: false,
+        security,
+        metaTokens: tokens.metaTokens,
+        bodyTokens: tokens.bodyTokens,
+      });
+    }
+  }
+
+  // Summary KPIs
+  const securityCounts = { safe: 0, warn: 0, blocked: 0 };
+  let activeAgyMetaTokens = 0;
+  let activeAgyBodyTokens = 0;
+  const activeByTarget = { agy: 0, claude: 0, codex: 0, opencode: 0 };
+  let vaultCount = 0;
+  let fleetSyncedCount = 0;
+
+  for (const it of items) {
+    const v = it.security?.verdict || 'safe';
+    if (securityCounts[v] !== undefined) securityCounts[v] += 1;
+    if (it.origin === 'vault') vaultCount += 1;
+    if (it.fleetSynced) fleetSyncedCount += 1;
+    if (it.targets?.agy && it.origin !== 'workspace') {
+      activeByTarget.agy += 1;
+      activeAgyMetaTokens += it.metaTokens || 0;
+      activeAgyBodyTokens += it.bodyTokens || 0;
+    }
+    if (it.origin === 'vault') {
+      for (const cli of CLI_TARGET_KEYS) {
+        if (it.targets?.[cli]) activeByTarget[cli] += 1;
+      }
+    }
+  }
+
+  return {
+    vaultDir: paths.skillVaultDir,
+    globalSkillsJsonFile: paths.globalSkillsJsonFile,
+    settings: {
+      linkMode: registry.settings.linkMode,
+      targetPaths: registry.settings.targetPaths,
+      effectiveTargetPaths: effectiveCliDirs,
+    },
+    summary: {
+      totalCatalog: items.length,
+      vaultCount,
+      activeByTarget,
+      fleetSyncedCount,
+      unmanagedCliCount,
+      activeAgyMetaTokens,
+      activeAgyBodyTokens,
+      rulesBudgetTokens: 20000,
+      securityCounts,
+    },
+    items,
+    presets: Object.values(registry.presets || {}),
+    workspaceAssignments,
+  };
+}
+
+// =============================================================================
+// External CLIs, Auto-Upgrade, Quota, Cooldowns, Workspaces & Pool 0 Bots
+// =============================================================================
+const CLI_SPECS = Object.freeze({
+  codex: {
+    id: 'pool_b',
+    cli: 'codex',
+    label: 'OpenAI Codex CLI',
+    pkg: '@openai/codex',
+    nativeUpgradeArgs: null,
+    authCommand: 'codex login',
+  },
+  claude: {
+    id: 'pool_c',
+    cli: 'claude',
+    label: 'Anthropic Claude Code CLI',
+    pkg: '@anthropic-ai/claude-code',
+    nativeUpgradeArgs: ['update'],
+    authCommand: 'claude login',
+  },
+  opencode: {
+    id: 'pool_d',
+    cli: 'opencode',
+    label: 'OpenCode + DeepSeek (Manual-Only)',
+    pkg: 'opencode-ai',
+    nativeUpgradeArgs: ['upgrade'],
+    authCommand: 'agy-setup-clis --auth',
+    manualOnly: true,
+  },
+});
+
 let cachedClis = null;
 let cachedClisAt = 0;
+let cachedLatestVersions = null;
+let cachedLatestAt = 0;
 
-async function probeExternalClis(deepAuthCheck = false) {
-  if (!deepAuthCheck && cachedClis && Date.now() - cachedClisAt < 30000) {
-    return cachedClis;
-  }
+function buildCliEnv() {
   const extraPath = [
     path.join(USER_HOME, '.local', 'share', 'mise', 'shims'),
     path.join(USER_HOME, '.local', 'bin'),
@@ -572,7 +1432,89 @@ async function probeExternalClis(deepAuthCheck = false) {
     path.join(USER_HOME, '.npm-global', 'bin'),
     process.env.PATH || '',
   ].join(path.delimiter);
-  const env = { ...process.env, PATH: extraPath };
+  return { ...process.env, PATH: extraPath };
+}
+
+function extractSemver(raw) {
+  const match = String(raw || '').match(/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
+  return match ? match[1] : '';
+}
+
+function compareSemver(aRaw, bRaw) {
+  const a = extractSemver(aRaw);
+  const b = extractSemver(bRaw);
+  if (!a || !b) return null;
+  const parse = (s) => {
+    const [core, pre = ''] = s.split('-');
+    const nums = core.split('.').map((n) => Number(n) || 0);
+    return { nums: [nums[0] || 0, nums[1] || 0, nums[2] || 0], pre };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] < pb.nums[i] ? -1 : 1;
+  }
+  if (pa.pre === pb.pre) return 0;
+  if (!pa.pre) return 1;
+  if (!pb.pre) return -1;
+  return pa.pre < pb.pre ? -1 : 1;
+}
+
+function isNpmManagedBinary(binPath) {
+  if (!binPath) return false;
+  let resolved = binPath;
+  try {
+    resolved = fs.realpathSync(binPath);
+  } catch {}
+  const check = `${binPath}\n${resolved}`.replace(/\\/g, '/').toLowerCase();
+  return (
+    check.includes('/node_modules/') ||
+    check.includes('/.npm-global/') ||
+    check.includes('/npm-global/') ||
+    check.includes('/appdata/roaming/npm/')
+  );
+}
+
+async function fetchNpmLatestVersion(pkgName, timeoutMs = 4000) {
+  if (process.env.AGY_SKIP_CLI_NETWORK_CHECK === '1') return null;
+  try {
+    const data = await requestJson('GET', `https://registry.npmjs.org/${pkgName}/latest`, '', null, timeoutMs);
+    return extractSemver(data?.version) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAllLatestCliVersions(forceRefresh = false) {
+  if (process.env.AGY_SKIP_CLI_NETWORK_CHECK === '1') {
+    return { codex: null, claude: null, opencode: null };
+  }
+  if (!forceRefresh && cachedLatestVersions && Date.now() - cachedLatestAt < 60000) {
+    return cachedLatestVersions;
+  }
+  const [codex, claude, opencode] = await Promise.all([
+    fetchNpmLatestVersion(CLI_SPECS.codex.pkg),
+    fetchNpmLatestVersion(CLI_SPECS.claude.pkg),
+    fetchNpmLatestVersion(CLI_SPECS.opencode.pkg),
+  ]);
+  cachedLatestVersions = { codex, claude, opencode };
+  cachedLatestAt = Date.now();
+  return cachedLatestVersions;
+}
+
+function readLastUpgradeSummary(paths) {
+  const res = readJsonSafeNoSymlink(paths.cliUpgradesFile);
+  return res.ok && res.data && typeof res.data === 'object' ? res.data : null;
+}
+
+async function probeExternalClis(deepAuthCheck = false, options = {}) {
+  const includeLatest = options?.includeLatest !== false;
+  const refreshLatest = Boolean(options?.refreshLatest);
+  if (!deepAuthCheck && !refreshLatest && cachedClis && Date.now() - cachedClisAt < 30000) {
+    return cachedClis;
+  }
+  const env = buildCliEnv();
+  const paths = resolvePaths();
 
   const whichBin = (cmd) => {
     const res = execSafeSync(isWin ? 'where.exe' : 'which', [cmd], { env, timeoutMs: 2500 });
@@ -589,10 +1531,11 @@ async function probeExternalClis(deepAuthCheck = false) {
     return (r.stdout || r.stderr || '').split(/\r?\n/)[0].trim();
   };
 
-  const [codexVer, claudeVer, opencodeVer] = await Promise.all([
+  const [codexVer, claudeVer, opencodeVer, latestMap] = await Promise.all([
     getVersion(codexBin),
     getVersion(claudeBin),
     getVersion(opencodeBin),
+    includeLatest ? fetchAllLatestCliVersions(refreshLatest) : Promise.resolve({ codex: null, claude: null, opencode: null }),
   ]);
 
   let codexAuth = codexBin ? 'installed' : 'missing';
@@ -626,6 +1569,29 @@ async function probeExternalClis(deepAuthCheck = false) {
     } catch {}
   }
 
+  const buildPoolEntry = (key, bin, rawVer, authStatus) => {
+    const spec = CLI_SPECS[key];
+    const installedSemver = extractSemver(rawVer);
+    const latestVersion = latestMap?.[key] || null;
+    const cmp = installedSemver && latestVersion ? compareSemver(installedSemver, latestVersion) : null;
+    const entry = {
+      id: spec.id,
+      cli: spec.cli,
+      label: spec.label,
+      installed: Boolean(bin),
+      path: bin,
+      version: rawVer,
+      installedSemver,
+      latestVersion,
+      updateAvailable: cmp !== null ? cmp < 0 : false,
+      installMethod: bin ? (spec.nativeUpgradeArgs && !isNpmManagedBinary(bin) ? 'native' : 'npm') : 'missing',
+      authStatus,
+      authCommand: spec.authCommand,
+    };
+    if (spec.manualOnly) entry.manualOnly = true;
+    return entry;
+  };
+
   const result = {
     checkedAt: new Date().toISOString(),
     deep: deepAuthCheck,
@@ -636,42 +1602,234 @@ async function probeExternalClis(deepAuthCheck = false) {
       curl: Boolean(whichBin('curl')),
     },
     pools: {
-      pool_b: {
-        id: 'pool_b',
-        cli: 'codex',
-        label: 'OpenAI Codex CLI',
-        installed: Boolean(codexBin),
-        path: codexBin,
-        version: codexVer,
-        authStatus: codexAuth,
-        authCommand: 'codex login',
-      },
-      pool_c: {
-        id: 'pool_c',
-        cli: 'claude',
-        label: 'Anthropic Claude Code CLI',
-        installed: Boolean(claudeBin),
-        path: claudeBin,
-        version: claudeVer,
-        authStatus: claudeAuth,
-        authCommand: 'claude login',
-      },
-      pool_d: {
-        id: 'pool_d',
-        cli: 'opencode',
-        label: 'OpenCode + DeepSeek (Manual-Only)',
-        installed: Boolean(opencodeBin),
-        path: opencodeBin,
-        version: opencodeVer,
-        authStatus: opencodeAuth,
-        authCommand: 'agy-setup-clis --auth',
-        manualOnly: true,
-      },
+      pool_b: buildPoolEntry('codex', codexBin, codexVer, codexAuth),
+      pool_c: buildPoolEntry('claude', claudeBin, claudeVer, claudeAuth),
+      pool_d: buildPoolEntry('opencode', opencodeBin, opencodeVer, opencodeAuth),
     },
+    lastUpgradeSummary: readLastUpgradeSummary(paths),
   };
   cachedClis = result;
   cachedClisAt = Date.now();
   return result;
+}
+
+function ensureWritableNpmPrefixEnv(baseEnv) {
+  if (isWin) return baseEnv;
+  const npmEnv = { ...baseEnv };
+  const prefixRes = execSafeSync('npm', ['config', 'get', 'prefix'], { env: npmEnv, timeoutMs: 3000 });
+  const currentPrefix = prefixRes.ok ? prefixRes.stdout.trim() : '';
+  let writable = false;
+  if (currentPrefix && currentPrefix !== 'undefined') {
+    try {
+      fs.accessSync(currentPrefix, fs.constants.W_OK);
+      writable = true;
+    } catch {}
+  }
+  if (!writable || currentPrefix === '/usr' || currentPrefix === '/usr/local') {
+    const userNpmGlobal = path.join(USER_HOME, '.npm-global');
+    const userNpmBin = path.join(userNpmGlobal, 'bin');
+    try {
+      fs.mkdirSync(userNpmBin, { recursive: true });
+    } catch {}
+    npmEnv.NPM_CONFIG_PREFIX = userNpmGlobal;
+    npmEnv.PATH = `${userNpmBin}${path.delimiter}${npmEnv.PATH || ''}`;
+  }
+  return npmEnv;
+}
+
+function acquireCliUpgradeLock(lockFile) {
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  const tryCreate = () => {
+    const payload = JSON.stringify({ pid: process.pid, startedAt: Date.now() });
+    fs.writeFileSync(lockFile, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  };
+  try {
+    tryCreate();
+    return { acquired: true };
+  } catch (err) {
+    if (!err || err.code !== 'EEXIST') return { acquired: false, reason: err?.message || 'lock_error' };
+    try {
+      const existing = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+      const ageMs = Date.now() - Number(existing?.startedAt || 0);
+      let pidAlive = false;
+      if (Number.isInteger(existing?.pid) && existing.pid > 0) {
+        try {
+          process.kill(existing.pid, 0);
+          pidAlive = true;
+        } catch {}
+      }
+      if (!pidAlive || ageMs > 10 * 60 * 1000) {
+        fs.unlinkSync(lockFile);
+        tryCreate();
+        return { acquired: true };
+      }
+      return { acquired: false, reason: `active_pid_${existing.pid}` };
+    } catch {
+      try {
+        fs.unlinkSync(lockFile);
+        tryCreate();
+        return { acquired: true };
+      } catch {
+        return { acquired: false, reason: 'lock_busy' };
+      }
+    }
+  }
+}
+
+async function upgradeExternalClis(paths, { targets = ['codex', 'claude', 'opencode'], force = false, quiet = false } = {}) {
+  const validTargets = (Array.isArray(targets) && targets.length > 0 ? targets : ['codex', 'claude', 'opencode'])
+    .map((t) => String(t || '').trim().toLowerCase())
+    .filter((t) => Boolean(CLI_SPECS[t]));
+
+  const lock = acquireCliUpgradeLock(paths.cliUpgradeLockFile);
+  if (!lock.acquired) {
+    const clis = await probeExternalClis(false);
+    return {
+      ok: true,
+      skippedLock: true,
+      reason: lock.reason,
+      results: [],
+      clis,
+      output: `CLI upgrade already active (${lock.reason}); skipped duplicate run.`,
+    };
+  }
+
+  try {
+    cachedClis = null;
+    cachedClisAt = 0;
+    cachedLatestVersions = null;
+    cachedLatestAt = 0;
+
+    const beforeClis = await probeExternalClis(false, { includeLatest: true, refreshLatest: true });
+    const env = buildCliEnv();
+    const npmEnv = ensureWritableNpmPrefixEnv(env);
+    const npmCmd = isWin ? 'npm.cmd' : 'npm';
+    const results = [];
+
+    for (const cliKey of validTargets) {
+      const spec = CLI_SPECS[cliKey];
+      const pool = beforeClis.pools[spec.id];
+      const beforeVer = pool?.installedSemver || pool?.version || '';
+      const latestVer = pool?.latestVersion || null;
+
+      if (!pool?.installed || !pool?.path) {
+        results.push({
+          cli: cliKey,
+          status: 'skipped_not_installed',
+          method: 'none',
+          beforeVersion: '',
+          afterVersion: '',
+          latestVersion: latestVer,
+          ok: true,
+          message: `${cliKey} is not installed (run agy-setup-clis --install to install).`,
+        });
+        continue;
+      }
+
+      if (process.env.AGY_SKIP_CLI_NETWORK_CHECK === '1') {
+        results.push({
+          cli: cliKey,
+          status: 'skipped_offline',
+          method: 'none',
+          beforeVersion: beforeVer,
+          afterVersion: beforeVer,
+          latestVersion: latestVer,
+          ok: true,
+          message: 'Network CLI version check disabled (AGY_SKIP_CLI_NETWORK_CHECK=1).',
+        });
+        continue;
+      }
+
+      if (!force && latestVer && !pool.updateAvailable) {
+        results.push({
+          cli: cliKey,
+          status: 'up_to_date',
+          method: pool.installMethod,
+          beforeVersion: beforeVer,
+          afterVersion: beforeVer,
+          latestVersion: latestVer,
+          ok: true,
+          message: `${cliKey} ${beforeVer} is already at @latest (${latestVer}).`,
+        });
+        continue;
+      }
+
+      if (!force && !latestVer && (!spec.nativeUpgradeArgs || isNpmManagedBinary(pool.path))) {
+        results.push({
+          cli: cliKey,
+          status: 'skipped_offline',
+          method: pool.installMethod,
+          beforeVersion: beforeVer,
+          afterVersion: beforeVer,
+          latestVersion: null,
+          ok: true,
+          message: `Registry unreachable for ${cliKey}; keeping ${beforeVer || 'installed'}.`,
+        });
+        continue;
+      }
+
+      const useNative = Boolean(spec.nativeUpgradeArgs && !isNpmManagedBinary(pool.path));
+      let execRes;
+      let method;
+      if (useNative) {
+        method = `native:${spec.nativeUpgradeArgs.join(' ')}`;
+        execRes = await execSafeAsync(pool.path, spec.nativeUpgradeArgs, { env, timeoutMs: 120000 });
+      } else {
+        method = `npm:${spec.pkg}@latest`;
+        execRes = await execSafeAsync(npmCmd, ['install', '-g', `${spec.pkg}@latest`], {
+          env: npmEnv,
+          timeoutMs: 120000,
+        });
+      }
+
+      const verAfterRes = await execSafeAsync(pool.path, ['--version'], { env, timeoutMs: 4000 });
+      const rawAfter = (verAfterRes.stdout || verAfterRes.stderr || '').split(/\r?\n/)[0].trim();
+      const afterVer = extractSemver(rawAfter) || beforeVer;
+      const changed = Boolean(beforeVer && afterVer && beforeVer !== afterVer);
+      const status = !execRes.ok ? 'failed' : changed ? 'upgraded' : 'up_to_date';
+      const detail = [execRes.stdout, execRes.stderr].filter(Boolean).join('\n').trim();
+      const lastLine = detail ? detail.split(/\r?\n/).slice(-2).join(' | ') : '';
+
+      results.push({
+        cli: cliKey,
+        status,
+        method,
+        beforeVersion: beforeVer,
+        afterVersion: afterVer,
+        latestVersion: latestVer,
+        ok: execRes.ok,
+        message: execRes.ok
+          ? changed
+            ? `${cliKey} upgraded ${beforeVer} -> ${afterVer}`
+            : `${cliKey} up to date (${afterVer})`
+          : `${cliKey} upgrade failed (${method}): ${lastLine || 'exit ' + execRes.code}`,
+      });
+    }
+
+    const summary = {
+      timestamp: new Date().toISOString(),
+      ok: results.every((r) => r.ok !== false),
+      quiet: Boolean(quiet),
+      results,
+    };
+    writeJsonAtomicSafe(paths.cliUpgradesFile, summary, 0o600);
+
+    cachedClis = null;
+    cachedClisAt = 0;
+    const afterClis = await probeExternalClis(false, { includeLatest: true, refreshLatest: false });
+    const output = results.map((r) => r.message).join('\n');
+    return {
+      ok: summary.ok,
+      summary,
+      results,
+      clis: afterClis,
+      output,
+    };
+  } finally {
+    try {
+      fs.unlinkSync(paths.cliUpgradeLockFile);
+    } catch {}
+  }
 }
 
 function findBudgetScript(paths) {
@@ -826,7 +1984,7 @@ function inspectWorkspaces(paths) {
 
 function readPool0BotsState(paths) {
   const defaultBots = {
-    schemaVersion: '2026.11.7',
+    schemaVersion: '2026.12.2',
     environment: 'STAGING',
     retention: { maxRunsPerBot: 25 },
     bots: {
@@ -976,7 +2134,7 @@ async function fetchFleetStatusSafe(paths) {
   }
 }
 
-async function runLocalArchSync(paths, { force = false, workspacePath = '' } = {}) {
+async function runLocalArchSync(paths, { force = false, workspacePath = '', skipCliUpgrade = false } = {}) {
   const beforeGit = getRepoGitInfo(paths);
   let cmd = 'bash';
   let args = [];
@@ -990,6 +2148,7 @@ async function runLocalArchSync(paths, { force = false, workspacePath = '' } = {
     cmd = 'powershell.exe';
     args = ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', script];
     if (force) args.push('-Force');
+    if (skipCliUpgrade) args.push('-SkipCliUpgrade');
     if (workspacePath) args.push('-WorkspacePath', workspacePath);
   } else {
     const repoSh = path.join(paths.repoDir, 'bin', 'agy-arch-sync');
@@ -1001,21 +2160,30 @@ async function runLocalArchSync(paths, { force = false, workspacePath = '' } = {
     cmd = 'bash';
     args = [script];
     if (force) args.push('--force');
+    if (skipCliUpgrade) args.push('--skip-cli-upgrade');
     if (workspacePath) args.push('--workspace', workspacePath);
   }
 
   const res = await execSafeAsync(cmd, args, {
     cwd: paths.repoDir,
-    timeoutMs: 60000,
-    env: { ...process.env, AGY_SKIP_SELF_MCP_RELOAD: 'agy-orchestrator_agy-orchestrator' },
+    timeoutMs: 180000,
+    env: {
+      ...process.env,
+      AGY_SKIP_SELF_MCP_RELOAD: 'agy-orchestrator_agy-orchestrator',
+      ...(skipCliUpgrade ? { AGY_SKIP_CLI_UPGRADE: '1' } : {}),
+    },
   });
   const daemonJs = path.join(USER_HOME, '.local', 'lib', 'agy-fleet', 'agy-sync-daemon.js');
   if (res.ok && fs.existsSync(daemonJs) && fs.existsSync(paths.fleetSyncFile)) {
     await execSafeAsync(process.execPath, [daemonJs, '--once'], { timeoutMs: 8000 });
   }
+  cachedClis = null;
+  cachedClisAt = 0;
+  cachedLatestVersions = null;
+  cachedLatestAt = 0;
   const afterGit = getRepoGitInfo(paths);
   const routing = readRoutingDocument(paths);
-  const daemons = await probeDaemons(paths);
+  const [daemons, clis] = await Promise.all([probeDaemons(paths), probeExternalClis(false)]);
   return {
     ok: res.ok,
     code: res.code,
@@ -1025,8 +2193,247 @@ async function runLocalArchSync(paths, { force = false, workspacePath = '' } = {
     updatedAt: routing.data?.updated_at || null,
     gatekeeperHealthy: daemons.gatekeeper.healthy,
     lsHealthy: daemons.languageServer.healthy,
+    clis,
     output: [res.stdout, res.stderr].filter(Boolean).join('\n').trim(),
   };
+}
+
+const MODEL_ID_REGEX = /^[A-Za-z0-9._/-]{2,80}$/;
+
+const CANONICAL_MODEL_CATALOG = Object.freeze({
+  pool_a: [
+    { value: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon → Helium)', group: 'T0 Orchestrators' },
+    { value: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon → Helium)', group: 'T0 Orchestrators' },
+    { value: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon → Helium)', group: 'T0 Orchestrators' },
+    { value: 'gemini-helium-low', label: 'Gemini Helium (Low)', group: 'Gemini Helium' },
+    { value: 'gemini-helium-medium', label: 'Gemini Helium (Medium)', group: 'Gemini Helium' },
+    { value: 'gemini-helium-high', label: 'Gemini Helium (High)', group: 'Gemini Helium' },
+    { value: 'gemini-helium-xhigh', label: 'Gemini Helium (XHigh)', group: 'Gemini Helium' },
+    { value: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)', group: 'Gemini 4 Hydrogen' },
+    { value: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)', group: 'Gemini 4 Hydrogen' },
+    { value: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)', group: 'Gemini 4 Hydrogen' },
+    { value: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)', group: 'Gemini 4 Hydrogen' },
+    { value: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)', group: 'Gemini 4 Neon' },
+    { value: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)', group: 'Gemini 4 Neon' },
+    { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', group: 'Gemini 4 Neon' },
+    { value: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)', group: 'Gemini 4 Neon' },
+    { value: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)', group: 'Gemini 4 Carbon' },
+    { value: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)', group: 'Gemini 4 Carbon' },
+    { value: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', group: 'Gemini 4 Carbon' },
+    { value: 'gemini-4-carbon-xhigh', label: 'Gemini 4 Carbon (XHigh)', group: 'Gemini 4 Carbon' },
+    { value: 'gemini-4-argon-medium', label: 'Gemini 4 Argon (Medium)', group: 'Gemini 4 Argon' },
+    { value: 'gemini-4-argon-high', label: 'Gemini 4 Argon (High)', group: 'Gemini 4 Argon' },
+    {
+      value: 'gemini-3.8-flash-medium',
+      label: 'Gemini 3.8 Flash (Medium · Browser-Only)',
+      group: 'Browser Subagent Only',
+      browserOnly: true,
+    },
+    {
+      value: 'gemini-3.8-flash-low',
+      label: 'Gemini 3.8 Flash (Low · Browser-Only)',
+      group: 'Browser Subagent Only',
+      browserOnly: true,
+    },
+  ],
+  pool_a_plus: [
+    { value: 'claude-sonnet-5-5-low', label: 'Claude Sonnet 5.5 (Low · Plus)', group: 'Antigravity Plus' },
+    { value: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium · Plus)', group: 'Antigravity Plus' },
+    { value: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5 (High · Plus)', group: 'Antigravity Plus' },
+    { value: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low · Plus)', group: 'Antigravity Plus' },
+    { value: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium · Plus)', group: 'Antigravity Plus' },
+    { value: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High · Plus)', group: 'Antigravity Plus' },
+    { value: 'gpt-oss-120b-medium', label: 'GPT-OSS 120B (Medium · Plus)', group: 'Antigravity Plus' },
+  ],
+  pool_b: [
+    { value: 'gpt-6.3-astra', label: 'GPT-6.3 Astra (T3/T4/RCA/R3 · 3x όριο)', group: 'OpenAI Codex Frontier' },
+    { value: 'gpt-6.1-sol', label: 'GPT-6.1 Sol (High/XHigh Fallback & R2)', group: 'OpenAI Codex Frontier' },
+    { value: 'gpt-6.1-terra', label: 'GPT-6.1 Terra (UI/T2 & R1)', group: 'OpenAI Codex Frontier' },
+    { value: 'gpt-6-luna', label: 'GPT-6 Luna (T1 Reserve)', group: 'OpenAI Codex Frontier' },
+    { value: 'gpt-reserve', label: 'GPT Reserve (T1 Reserve Fallback)', group: 'OpenAI Codex Frontier' },
+  ],
+  pool_c: [
+    { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (Primary T1–T4 & R1/R2)', group: 'Claude Code Models' },
+    { value: 'claude-opus-5-5', label: 'Claude Opus 5.5 (Primary R3 & --opus T4/RCA)', group: 'Claude Code Models' },
+    { value: 'claude-fable-5-2', label: 'Claude Fable 5.2 (Manual T4+ Tie-Breaker)', group: 'Claude Code Models' },
+    { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (Fast)', group: 'Claude Code Models' },
+    { value: 'sonnet', label: 'sonnet (Latest Sonnet Alias)', group: 'Claude CLI Aliases (Fallback)' },
+    { value: 'opus', label: 'opus (Latest Opus Alias)', group: 'Claude CLI Aliases (Fallback)' },
+    { value: 'haiku', label: 'haiku (Latest Haiku Alias)', group: 'Claude CLI Aliases (Fallback)' },
+  ],
+  pool_d: [
+    { value: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro (Manual Auditor)', group: 'DeepSeek Official API (Manual-Only)' },
+    { value: 'deepseek/deepseek-flash', label: 'DeepSeek Flash (Manual Fast)', group: 'DeepSeek Official API (Manual-Only)' },
+    {
+      value: 'opencode/deepseek-v4.1-flash-free',
+      label: 'DeepSeek V4.1 Flash Free (Fallback)',
+      group: 'OpenCode Free Fallback (Manual-Only)',
+    },
+  ],
+});
+
+function buildModelCatalog(paths, routingData) {
+  const catalog = {
+    pool_a: CANONICAL_MODEL_CATALOG.pool_a.map((o) => ({ ...o })),
+    pool_a_plus: CANONICAL_MODEL_CATALOG.pool_a_plus.map((o) => ({ ...o })),
+    pool_b: CANONICAL_MODEL_CATALOG.pool_b.map((o) => ({ ...o })),
+    pool_c: CANONICAL_MODEL_CATALOG.pool_c.map((o) => ({ ...o })),
+    pool_d: CANONICAL_MODEL_CATALOG.pool_d.map((o) => ({ ...o })),
+  };
+  const seen = {
+    pool_a: new Set(catalog.pool_a.map((o) => o.value)),
+    pool_a_plus: new Set(catalog.pool_a_plus.map((o) => o.value)),
+    pool_b: new Set(catalog.pool_b.map((o) => o.value)),
+    pool_c: new Set(catalog.pool_c.map((o) => o.value)),
+    pool_d: new Set(catalog.pool_d.map((o) => o.value)),
+  };
+
+  const addOption = (poolKey, rawVal, label, group) => {
+    const val = String(rawVal || '').trim();
+    if (!val || !MODEL_ID_REGEX.test(val) || !seen[poolKey] || seen[poolKey].has(val)) return;
+    seen[poolKey].add(val);
+    const entry = { value: val, label: label || `${val} (Active Config)`, group: group || 'Active Config' };
+    if (poolKey === 'pool_a' && /^gemini-3\.8-flash/i.test(val)) {
+      entry.browserOnly = true;
+    }
+    catalog[poolKey].push(entry);
+  };
+
+  // Merge locally cached Codex CLI models when present
+  const codexCachePath =
+    process.env.AGY_CODEX_MODELS_CACHE || path.join(USER_HOME, ['.co', 'dex'].join(''), 'models_cache.json');
+  const codexCacheRes = readJsonSafeNoSymlink(codexCachePath);
+  if (codexCacheRes.ok && Array.isArray(codexCacheRes.data?.models)) {
+    for (const item of codexCacheRes.data.models) {
+      const slug = typeof item === 'string' ? item : item?.slug;
+      if (typeof slug === 'string' && /^gpt-[0-9a-z.-]+$/i.test(slug.trim())) {
+        addOption('pool_b', slug, `${slug.trim()} (Codex Cache)`, 'Codex CLI Cache');
+      }
+    }
+  }
+
+  // Ensure every active model ID in model-routing.json appears in catalog
+  if (routingData && typeof routingData === 'object') {
+    const pools = routingData.pools || {};
+    for (const cfg of Object.values(pools.pool_a?.models || {})) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      addOption('pool_a', cfg.id, cfg.display_name ? `${cfg.id} — ${cfg.display_name}` : `${cfg.id} (Active)`, 'Active Config');
+      addOption('pool_a', cfg.fallback_id, `${cfg.fallback_id} (Active Fallback)`, 'Active Config');
+      addOption('pool_a', cfg.escalation_id, `${cfg.escalation_id} (Active Escalation)`, 'Active Config');
+    }
+    for (const cfg of Object.values(pools.pool_a_plus?.models || {})) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      addOption('pool_a_plus', cfg.id, `${cfg.id} (Active)`, 'Active Config');
+    }
+    for (const [tierKey, cfg] of Object.entries(pools.pool_b?.models || {})) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      if (tierKey === 'review') {
+        for (const rc of Object.values(cfg)) {
+          addOption('pool_b', rc?.model, `${rc?.model} (Active Review)`, 'Active Config');
+        }
+      } else {
+        addOption('pool_b', cfg.primary, `${cfg.primary} (Active)`, 'Active Config');
+        addOption('pool_b', cfg.fallback, `${cfg.fallback} (Active Fallback)`, 'Active Config');
+      }
+    }
+    for (const [tierKey, cfg] of Object.entries(pools.pool_c?.models || {})) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      if (tierKey === 'review') {
+        for (const rc of Object.values(cfg)) {
+          addOption('pool_c', rc?.primary, `${rc?.primary} (Active Review)`, 'Active Config');
+          addOption('pool_c', rc?.fallback, `${rc?.fallback} (Active Alias)`, 'Active Config');
+          addOption('pool_c', rc?.secondary_fallback, `${rc?.secondary_fallback} (Active Fallback)`, 'Active Config');
+        }
+      } else {
+        addOption('pool_c', cfg.primary, `${cfg.primary} (Active)`, 'Active Config');
+        addOption('pool_c', cfg.fallback, `${cfg.fallback} (Active Alias)`, 'Active Config');
+        addOption('pool_c', cfg.secondary_fallback, `${cfg.secondary_fallback} (Active Fallback)`, 'Active Config');
+        addOption('pool_c', cfg.opus_escalation, `${cfg.opus_escalation} (Active Escalation)`, 'Active Config');
+      }
+    }
+    for (const cfg of Object.values(pools.pool_d?.models || {})) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      addOption('pool_d', cfg.primary, `${cfg.primary} (Active)`, 'Active Config');
+      addOption('pool_d', cfg.fallback, `${cfg.fallback} (Active Fallback)`, 'Active Config');
+      addOption('pool_d', cfg.free_fallback, `${cfg.free_fallback} (Active Free Fallback)`, 'Active Config');
+    }
+    for (const rcfg of Object.values(routingData.review_cascades || {})) {
+      if (!rcfg || typeof rcfg !== 'object') continue;
+      addOption('pool_b', rcfg.pool_b?.model, `${rcfg.pool_b?.model} (Active Review)`, 'Active Config');
+      addOption('pool_c', rcfg.pool_c?.model, `${rcfg.pool_c?.model} (Active Review)`, 'Active Config');
+      addOption('pool_c', rcfg.pool_c?.fallback, `${rcfg.pool_c?.fallback} (Active Alias)`, 'Active Config');
+      addOption('pool_a', rcfg.pool_a_fallback?.model, `${rcfg.pool_a_fallback?.model} (Active Review Fallback)`, 'Active Config');
+    }
+  }
+
+  return catalog;
+}
+
+function validateRoutingModels(cloned) {
+  const assertModel = (val, fieldPath, { allowBrowserFlash = false } = {}) => {
+    if (val === undefined || val === null || val === '') return;
+    if (typeof val !== 'string' || !MODEL_ID_REGEX.test(val.trim())) {
+      throw new Error(`Invalid model ID "${val}" at ${fieldPath}. Expected 2-80 chars matching [A-Za-z0-9._/-].`);
+    }
+    if (!allowBrowserFlash && /^gemini-3\.8-flash/i.test(val.trim())) {
+      throw new Error(
+        `Policy violation at ${fieldPath}: Gemini 3.8 Flash ("${val}") is STRICTLY BROWSER-ONLY and cannot be assigned outside browser_subagent.`
+      );
+    }
+  };
+
+  const pools = cloned.pools || {};
+  for (const [tierKey, cfg] of Object.entries(pools.pool_a?.models || {})) {
+    if (!cfg || typeof cfg !== 'object') continue;
+    const isBrowserTier = tierKey === 'browser_subagent';
+    assertModel(cfg.id, `pools.pool_a.models.${tierKey}.id`, { allowBrowserFlash: isBrowserTier });
+    assertModel(cfg.fallback_id, `pools.pool_a.models.${tierKey}.fallback_id`, { allowBrowserFlash: isBrowserTier });
+    assertModel(cfg.escalation_id, `pools.pool_a.models.${tierKey}.escalation_id`, { allowBrowserFlash: isBrowserTier });
+  }
+  for (const [k, cfg] of Object.entries(pools.pool_a_plus?.models || {})) {
+    if (cfg && typeof cfg === 'object') {
+      assertModel(cfg.id, `pools.pool_a_plus.models.${k}.id`);
+    }
+  }
+  for (const [tierKey, cfg] of Object.entries(pools.pool_b?.models || {})) {
+    if (!cfg || typeof cfg !== 'object') continue;
+    if (tierKey === 'review') {
+      for (const [rk, rc] of Object.entries(cfg)) {
+        assertModel(rc?.model, `pools.pool_b.models.review.${rk}.model`);
+      }
+    } else {
+      assertModel(cfg.primary, `pools.pool_b.models.${tierKey}.primary`);
+      assertModel(cfg.fallback, `pools.pool_b.models.${tierKey}.fallback`);
+    }
+  }
+  for (const [tierKey, cfg] of Object.entries(pools.pool_c?.models || {})) {
+    if (!cfg || typeof cfg !== 'object') continue;
+    if (tierKey === 'review') {
+      for (const [rk, rc] of Object.entries(cfg)) {
+        assertModel(rc?.primary, `pools.pool_c.models.review.${rk}.primary`);
+        assertModel(rc?.fallback, `pools.pool_c.models.review.${rk}.fallback`);
+        assertModel(rc?.secondary_fallback, `pools.pool_c.models.review.${rk}.secondary_fallback`);
+      }
+    } else {
+      assertModel(cfg.primary, `pools.pool_c.models.${tierKey}.primary`);
+      assertModel(cfg.fallback, `pools.pool_c.models.${tierKey}.fallback`);
+      assertModel(cfg.secondary_fallback, `pools.pool_c.models.${tierKey}.secondary_fallback`);
+      assertModel(cfg.opus_escalation, `pools.pool_c.models.${tierKey}.opus_escalation`);
+    }
+  }
+  for (const [tierKey, cfg] of Object.entries(pools.pool_d?.models || {})) {
+    if (!cfg || typeof cfg !== 'object') continue;
+    assertModel(cfg.primary, `pools.pool_d.models.${tierKey}.primary`);
+    assertModel(cfg.fallback, `pools.pool_d.models.${tierKey}.fallback`);
+    assertModel(cfg.free_fallback, `pools.pool_d.models.${tierKey}.free_fallback`);
+  }
+  for (const [rk, rcfg] of Object.entries(cloned.review_cascades || {})) {
+    if (!rcfg || typeof rcfg !== 'object') continue;
+    assertModel(rcfg.pool_b?.model, `review_cascades.${rk}.pool_b.model`);
+    assertModel(rcfg.pool_c?.model, `review_cascades.${rk}.pool_c.model`);
+    assertModel(rcfg.pool_c?.fallback, `review_cascades.${rk}.pool_c.fallback`);
+    assertModel(rcfg.pool_a_fallback?.model, `review_cascades.${rk}.pool_a_fallback.model`, { allowBrowserFlash: false });
+  }
 }
 
 async function buildFullDashboardState(paths, { deepCliCheck = false } = {}) {
@@ -1070,7 +2477,9 @@ async function buildFullDashboardState(paths, { deepCliCheck = false } = {}) {
       localOverride: localGuard,
       effectiveGuard,
     },
+    modelCatalog: buildModelCatalog(paths, routing.data),
     skills: listSkillsState(paths),
+    skillsManager: buildSkillsManagerState(paths, workspacesList),
     siblingPlugins: listSiblingPlugins(paths),
     clis,
     quota: {
@@ -1162,6 +2571,7 @@ function writeGlobalRoutingMirrors(paths, routingDoc) {
     throw new Error('routingDoc is missing required keys (schema_version, pools, tier_cascades, review_cascades).');
   }
   const cloned = JSON.parse(JSON.stringify(routingDoc));
+  validateRoutingModels(cloned);
   // Enforce invariant: Pool D (DeepSeek) is ALWAYS manual-only
   if (cloned.pools?.pool_d) {
     cloned.pools.pool_d.auto_enabled = false;
@@ -1236,6 +2646,712 @@ async function handleToggleSkill(paths, args) {
     reconcileSkillDirectories(paths.repoPluginRoot, paths);
   }
   return { ok: true, skillName, scope, effective: effective[skillName] };
+}
+
+function buildSkillMarkdown({ name, description, slashCommand = true, body = '' }) {
+  const cleanDesc = String(description || '').trim().replace(/\r?\n/g, ' ');
+  const lines = [
+    '---',
+    `name: ${name}`,
+    `description: ${JSON.stringify(cleanDesc || `Skill ${name}`)}`,
+  ];
+  if (slashCommand === false) {
+    lines.push('disable-slash-command: true');
+  }
+  lines.push('---', '');
+  const trimmedBody = String(body || '').replace(/^\r?\n+/, '');
+  return `${lines.join('\n')}${trimmedBody}\n`;
+}
+
+function assertValidVaultSkillName(rawName, { allowExistingCoreConflict = false } = {}) {
+  const name = String(rawName || '').trim();
+  if (!SKILL_NAME_REGEX.test(name)) {
+    throw new Error(`Invalid skill name "${name}". Use lowercase [a-z0-9-] (1-63 chars, starting with [a-z0-9]).`);
+  }
+  if (!allowExistingCoreConflict && ALLOWED_SKILL_SET.has(name)) {
+    throw new Error(`Skill name "${name}" is reserved by Core Orchestrator skills.`);
+  }
+  return name;
+}
+
+function normalizeTags(rawTags) {
+  if (!Array.isArray(rawTags)) return [];
+  return [...new Set(rawTags.map((t) => String(t || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')).filter(Boolean))].slice(0, 12);
+}
+
+function sanitizeTargetsInput(rawTargets, fallback = false) {
+  const out = {};
+  for (const t of ALL_TARGET_KEYS) {
+    out[t] = typeof rawTargets?.[t] === 'boolean' ? rawTargets[t] : fallback;
+  }
+  return out;
+}
+
+function resolveAllowedSkillDir(paths, registry, args) {
+  const effectiveCliDirs = resolveEffectiveCliDirs(paths, registry.settings);
+  const workspaces = readWorkspacesList(paths);
+  const allowedRoots = [
+    paths.skillVaultDir,
+    paths.globalSkillsDir,
+    path.join(paths.configDir, 'plugins'),
+    paths.repoPluginRoot,
+    ...Object.values(effectiveCliDirs),
+    ...workspaces.map((ws) => path.join(ws, '.agents', 'skills')),
+  ].map((p) => path.resolve(p));
+
+  let candidateDir = '';
+  if (args?.filePath) {
+    candidateDir = path.dirname(path.resolve(String(args.filePath)));
+  } else if (args?.dirPath) {
+    candidateDir = path.resolve(String(args.dirPath));
+  } else if (args?.skillName) {
+    const cleanName = String(args.skillName).trim();
+    if (!SKILL_NAME_REGEX.test(cleanName)) throw new Error('Invalid skillName.');
+    candidateDir = path.join(paths.skillVaultDir, cleanName);
+  }
+  if (!candidateDir) throw new Error('skillName or filePath is required.');
+  const allowed = allowedRoots.some((root) => isPathInside(root, candidateDir));
+  if (!allowed) throw new Error('Access denied: path is outside allowed skill roots.');
+  const skMd = path.join(candidateDir, 'SKILL.md');
+  if (!fs.existsSync(skMd)) throw new Error(`SKILL.md not found in ${candidateDir}`);
+  return { skillDir: candidateDir, skillMdPath: skMd };
+}
+
+async function handleSkillsManage(paths, args) {
+  const action = String(args?.action || '').trim();
+  const registry = readVaultRegistry(paths);
+
+  if (action === 'read_content') {
+    const { skillDir, skillMdPath } = resolveAllowedSkillDir(paths, registry, args);
+    const rawMarkdown = fs.readFileSync(skillMdPath, 'utf8');
+    const parsed = parseSkillFrontmatter(rawMarkdown);
+    const tokens = estimateSkillTokens(parsed, rawMarkdown);
+    const security = auditSkillSecurity(skillDir);
+    return {
+      ok: true,
+      skillDir,
+      filePath: skillMdPath,
+      rawMarkdown,
+      name: parsed.name || path.basename(skillDir),
+      description: parsed.description || '',
+      slashCommand: !parsed.disableSlashCommand,
+      body: parsed.body || '',
+      files: listSkillRelativeFiles(skillDir),
+      security,
+      metaTokens: tokens.metaTokens,
+      bodyTokens: tokens.bodyTokens,
+    };
+  }
+
+  if (action === 'save_settings') {
+    const linkMode = ['auto', 'symlink', 'copy'].includes(args?.linkMode) ? args.linkMode : registry.settings.linkMode;
+    const incomingPaths = args?.targetPaths && typeof args.targetPaths === 'object' ? args.targetPaths : {};
+    for (const cli of CLI_TARGET_KEYS) {
+      if (typeof incomingPaths[cli] === 'string') {
+        registry.settings.targetPaths[cli] = incomingPaths[cli].trim();
+      }
+    }
+    registry.settings.linkMode = linkMode;
+    writeVaultRegistry(paths, registry);
+    const rec = reconcileVaultTargets(paths, registry);
+    return { ok: true, settings: registry.settings, reconcile: rec };
+  }
+
+  if (action === 'create' || action === 'update_content') {
+    const skillName = assertValidVaultSkillName(args?.skillName);
+    const skDir = path.join(paths.skillVaultDir, skillName);
+    const skMd = path.join(skDir, 'SKILL.md');
+    const exists = fs.existsSync(skMd);
+    if (action === 'create' && exists) {
+      throw new Error(`Vault skill "${skillName}" already exists.`);
+    }
+    if (action === 'update_content' && !exists) {
+      throw new Error(`Vault skill "${skillName}" not found.`);
+    }
+
+    let nextMarkdown = '';
+    if (typeof args?.rawMarkdown === 'string' && args.rawMarkdown.trim()) {
+      nextMarkdown = args.rawMarkdown;
+    } else {
+      nextMarkdown = buildSkillMarkdown({
+        name: skillName,
+        description: args?.description || '',
+        slashCommand: args?.slashCommand !== false,
+        body: args?.body || '',
+      });
+    }
+
+    fs.mkdirSync(skDir, { recursive: true });
+    writeTextAtomicSafe(skMd, nextMarkdown, 0o644);
+    const security = auditSkillSecurity(skDir);
+
+    const prevItem = registry.items[skillName] || {};
+    const riskOverride = Boolean(args?.allowRiskOverride ?? prevItem.riskOverride);
+    const blocked = isVaultBlockedForActivation(security, { riskOverride });
+    const requestedTargets = args?.targets ? sanitizeTargetsInput(args.targets, false) : prevItem.targets || { agy: true, claude: true, codex: true, opencode: false };
+
+    registry.items[skillName] = {
+      ...prevItem,
+      tags: args?.tags !== undefined ? normalizeTags(args.tags) : prevItem.tags || [],
+      riskOverride: !security.nonOverridable && riskOverride,
+      targets: blocked ? { agy: false, claude: false, codex: false, opencode: false } : requestedTargets,
+    };
+    writeVaultRegistry(paths, registry);
+    const rec = reconcileVaultTargets(paths, registry);
+    return { ok: true, skillName, blockedBySecurity: blocked, security, reconcile: rec };
+  }
+
+  if (action === 'set_targets') {
+    const skillName = assertValidVaultSkillName(args?.skillName);
+    const skDir = path.join(paths.skillVaultDir, skillName);
+    const skMd = path.join(skDir, 'SKILL.md');
+    if (!fs.existsSync(skMd)) throw new Error(`Vault skill "${skillName}" not found.`);
+
+    if (typeof args?.slashCommand === 'boolean') {
+      updateSlashCommandInSkillMd(skMd, args.slashCommand);
+    }
+    const security = auditSkillSecurity(skDir);
+    const prevItem = registry.items[skillName] || {};
+    const riskOverride = !security.nonOverridable && Boolean(args?.allowRiskOverride ?? prevItem.riskOverride);
+    const blocked = isVaultBlockedForActivation(security, { riskOverride });
+
+    const nextTargets = {
+      agy: typeof args?.targets?.agy === 'boolean' ? args.targets.agy : Boolean(prevItem.targets?.agy),
+      claude: typeof args?.targets?.claude === 'boolean' ? args.targets.claude : Boolean(prevItem.targets?.claude),
+      codex: typeof args?.targets?.codex === 'boolean' ? args.targets.codex : Boolean(prevItem.targets?.codex),
+      opencode: typeof args?.targets?.opencode === 'boolean' ? args.targets.opencode : Boolean(prevItem.targets?.opencode),
+    };
+
+    if (blocked && Object.values(nextTargets).some(Boolean)) {
+      throw new Error(`Security block (${security.findings[0]?.rule || 'critical'}) prevents activating "${skillName}".`);
+    }
+
+    registry.items[skillName] = {
+      ...prevItem,
+      tags: args?.tags !== undefined ? normalizeTags(args.tags) : prevItem.tags || [],
+      riskOverride,
+      targets: nextTargets,
+    };
+    writeVaultRegistry(paths, registry);
+    const rec = reconcileVaultTargets(paths, registry);
+    return { ok: true, skillName, security, reconcile: rec };
+  }
+
+  if (action === 'fork_to_vault') {
+    const { skillDir: srcDir } = resolveAllowedSkillDir(paths, registry, args);
+    const targetName = assertValidVaultSkillName(args?.targetName || args?.skillName || path.basename(srcDir));
+    const destDir = path.join(paths.skillVaultDir, targetName);
+    if (fs.existsSync(destDir)) throw new Error(`Vault skill "${targetName}" already exists.`);
+    copyDirRecursive(srcDir, destDir);
+    // Rewrite frontmatter name to match targetName if needed
+    const destMd = path.join(destDir, 'SKILL.md');
+    if (fs.existsSync(destMd)) {
+      const raw = fs.readFileSync(destMd, 'utf8');
+      const updated = raw.replace(/^(---\r?\n[\s\S]*?^name:\s*).+$/m, `$1${targetName}`);
+      if (updated !== raw) writeTextAtomicSafe(destMd, updated, 0o644);
+    }
+    const security = auditSkillSecurity(destDir);
+    const blocked = isVaultBlockedForActivation(security, { riskOverride: false });
+    registry.items[targetName] = {
+      tags: normalizeTags(args?.tags || ['forked']),
+      targets: blocked ? { agy: false, claude: false, codex: false, opencode: false } : sanitizeTargetsInput(args?.targets, false),
+      riskOverride: false,
+    };
+    writeVaultRegistry(paths, registry);
+    const rec = reconcileVaultTargets(paths, registry);
+    return { ok: true, skillName: targetName, security, reconcile: rec };
+  }
+
+  if (action === 'adopt') {
+    const cli = String(args?.cliSource || '').trim();
+    if (!CLI_TARGET_KEYS.includes(cli)) throw new Error(`Invalid cliSource "${cli}".`);
+    const effectiveCliDirs = resolveEffectiveCliDirs(paths, registry.settings);
+    const skillName = assertValidVaultSkillName(args?.skillName);
+    const srcCliDir = path.join(effectiveCliDirs[cli], skillName);
+    const kind = inspectCliTargetEntry(srcCliDir, paths.skillVaultDir);
+    if (kind !== 'unmanaged') {
+      throw new Error(`Skill "${skillName}" in ${cli} is not an unmanaged directory (${kind}).`);
+    }
+    const destVaultDir = path.join(paths.skillVaultDir, skillName);
+    if (fs.existsSync(destVaultDir)) {
+      throw new Error(`Vault already contains "${skillName}". Delete or rename before adopting.`);
+    }
+
+    copyDirRecursive(srcCliDir, destVaultDir);
+    const security = auditSkillSecurity(destVaultDir);
+    const blocked = isVaultBlockedForActivation(security, { riskOverride: false });
+    const prevTargets = registry.items[skillName]?.targets || {};
+    const nextTargets = {
+      agy: Boolean(args?.targets?.agy ?? prevTargets.agy ?? false),
+      claude: Boolean(args?.targets?.claude ?? prevTargets.claude ?? cli === 'claude'),
+      codex: Boolean(args?.targets?.codex ?? prevTargets.codex ?? cli === 'codex'),
+      opencode: Boolean(args?.targets?.opencode ?? prevTargets.opencode ?? cli === 'opencode'),
+    };
+
+    registry.items[skillName] = {
+      ...(registry.items[skillName] || {}),
+      tags: normalizeTags(args?.tags || ['adopted', cli]),
+      targets: blocked ? { agy: false, claude: false, codex: false, opencode: false } : nextTargets,
+      riskOverride: false,
+    };
+    writeVaultRegistry(paths, registry);
+    // Safely replace original unmanaged CLI folder with managed link/copy if safe
+    if (!blocked) {
+      fs.rmSync(srcCliDir, { recursive: true, force: true });
+    }
+    const rec = reconcileVaultTargets(paths, registry);
+    return { ok: true, skillName, adoptedFrom: cli, blockedBySecurity: blocked, security, reconcile: rec };
+  }
+
+  if (action === 'toggle_fleet') {
+    const skillName = assertValidVaultSkillName(args?.skillName);
+    const srcDir = path.join(paths.skillVaultDir, skillName);
+    if (!fs.existsSync(path.join(srcDir, 'SKILL.md'))) throw new Error(`Vault skill "${skillName}" not found.`);
+    const enabled = Boolean(args?.fleetEnabled);
+    const repoDest = path.join(paths.repoGlobalSkillsDir, skillName);
+    const globalDest = path.join(paths.globalSkillsDir, skillName);
+
+    if (enabled) {
+      const sec = auditSkillSecurity(srcDir);
+      if (sec.verdict === 'blocked') {
+        throw new Error(`Refusing Fleet promotion for blocked skill "${skillName}" (${sec.findings[0]?.rule || 'critical'}).`);
+      }
+      copyDirRecursive(srcDir, repoDest);
+      copyDirRecursive(srcDir, globalDest);
+    } else {
+      if (fs.existsSync(repoDest)) fs.rmSync(repoDest, { recursive: true, force: true });
+      if (fs.existsSync(globalDest)) fs.rmSync(globalDest, { recursive: true, force: true });
+    }
+    return { ok: true, skillName, fleetSynced: enabled };
+  }
+
+  if (action === 'delete') {
+    const skillName = assertValidVaultSkillName(args?.skillName);
+    const srcDir = path.join(paths.skillVaultDir, skillName);
+    delete registry.items[skillName];
+    writeVaultRegistry(paths, registry);
+    // Reconcile targets first so managed symlinks/copies & skills.json entries get cleaned cleanly
+    if (fs.existsSync(srcDir)) {
+      fs.rmSync(srcDir, { recursive: true, force: true });
+    }
+    const rec = reconcileVaultTargets(paths, registry);
+    if (args?.removeFromFleet) {
+      const repoDest = path.join(paths.repoGlobalSkillsDir, skillName);
+      const globalDest = path.join(paths.globalSkillsDir, skillName);
+      if (fs.existsSync(repoDest)) fs.rmSync(repoDest, { recursive: true, force: true });
+      if (fs.existsSync(globalDest)) fs.rmSync(globalDest, { recursive: true, force: true });
+    }
+    return { ok: true, deleted: skillName, reconcile: rec };
+  }
+
+  throw new Error(`Unsupported app_skills_manage action: "${action}"`);
+}
+
+function parseImportSource(rawSource, branchOpt = '', subpathOpt = '') {
+  const src = String(rawSource || '').trim();
+  const branch = String(branchOpt || '').trim();
+  const subpath = String(subpathOpt || '').trim().replace(/^\/+|\/+$/g, '');
+
+  if (!src) throw new Error('Source (GitHub repo, HTTPS URL, or local directory) is required.');
+  if (src.startsWith('-') || branch.startsWith('-') || /[\x00-\x1f]/.test(src) || /[\x00-\x1f]/.test(branch)) {
+    throw new Error('Invalid characters or leading dash in source/branch.');
+  }
+  if (/^(?:ext::|ssh:\/\/|git:\/\/|file:\/\/)/i.test(src)) {
+    throw new Error('Only HTTPS Git URLs, GitHub owner/repo shorthand, or existing local directory paths are permitted.');
+  }
+  if (subpath.includes('..') || subpath.startsWith('-')) {
+    throw new Error('Invalid subpath.');
+  }
+
+  // 1. Existing local directory
+  const localExpanded = expandHomePath(src);
+  if (fs.existsSync(localExpanded) && fs.statSync(localExpanded).isDirectory()) {
+    return {
+      kind: 'local',
+      repoUrl: path.resolve(localExpanded),
+      branch,
+      subpath,
+      filterSkill: '',
+    };
+  }
+
+  // 2. GitHub full HTTPS URL (including /tree/<branch>/<subpath>)
+  if (/^https:\/\//i.test(src)) {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(src);
+    } catch {
+      throw new Error(`Invalid HTTPS URL: "${src}"`);
+    }
+    if (parsedUrl.protocol !== 'https:') throw new Error('Only https:// URLs are allowed.');
+    const ghTree = src.match(/^(https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/tree\/([^/]+)(?:\/(.+))?$/);
+    if (ghTree) {
+      return {
+        kind: 'git',
+        repoUrl: `${ghTree[1]}.git`,
+        branch: branch || decodeURIComponent(ghTree[2]),
+        subpath: subpath || decodeURIComponent(ghTree[3] || '').replace(/^\/+|\/+$/g, ''),
+        filterSkill: '',
+      };
+    }
+    return {
+      kind: 'git',
+      repoUrl: src,
+      branch,
+      subpath,
+      filterSkill: '',
+    };
+  }
+
+  // 3. GitHub shorthand: owner/repo/tree/branch/subpath | owner/repo@skill | owner/repo
+  const ghTreeShort = src.match(/^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/tree\/([^/]+)(?:\/(.+))?$/);
+  if (ghTreeShort) {
+    return {
+      kind: 'git',
+      repoUrl: `https://github.com/${ghTreeShort[1]}/${ghTreeShort[2]}.git`,
+      branch: branch || ghTreeShort[3],
+      subpath: subpath || (ghTreeShort[4] || '').replace(/^\/+|\/+$/g, ''),
+      filterSkill: '',
+    };
+  }
+
+  const ghShort = src.match(/^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)(?:@([a-z0-9][a-z0-9-]{0,62}))?$/);
+  if (ghShort) {
+    return {
+      kind: 'git',
+      repoUrl: `https://github.com/${ghShort[1]}/${ghShort[2]}.git`,
+      branch,
+      subpath,
+      filterSkill: ghShort[3] || '',
+    };
+  }
+
+  throw new Error(`Unsupported import source "${src}". Use owner/repo, owner/repo@skill, https://... or a local directory path.`);
+}
+
+function scanSkillsInRepoRoot(repoRoot, subpath = '', filterSkill = '') {
+  const realRepo = fs.realpathSync(repoRoot);
+  const searchBase = subpath ? path.resolve(realRepo, subpath) : realRepo;
+  if (!fs.existsSync(searchBase) || !isPathInside(realRepo, fs.realpathSync(searchBase))) {
+    throw new Error(`Subpath "${subpath}" not found or escapes repository root.`);
+  }
+
+  const candidates = [];
+  const walk = (dir, depth) => {
+    if (depth > 4 || candidates.length >= 60) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const hasSkillMd = entries.some((e) => e.isFile() && e.name === 'SKILL.md');
+    if (hasSkillMd) {
+      const skMd = path.join(dir, 'SKILL.md');
+      const raw = fs.readFileSync(skMd, 'utf8');
+      const parsed = parseSkillFrontmatter(raw);
+      const dirName = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
+      const rawFmName = (parsed.name || '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
+      const skillName = SKILL_NAME_REGEX.test(rawFmName) ? rawFmName : dirName;
+      if (SKILL_NAME_REGEX.test(skillName) && (!filterSkill || skillName === filterSkill)) {
+        const tokens = estimateSkillTokens(parsed, raw);
+        const security = auditSkillSecurity(dir);
+        const relSubpath = path.relative(realRepo, dir).replace(/\\/g, '/') || '.';
+        candidates.push({
+          name: skillName,
+          subpath: relSubpath,
+          absDir: dir,
+          description: parsed.description || '',
+          hasScripts: entries.some((e) => e.isDirectory() && e.name === 'scripts'),
+          files: listSkillRelativeFiles(dir),
+          metaTokens: tokens.metaTokens,
+          bodyTokens: tokens.bodyTokens,
+          security,
+        });
+      }
+      return;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === '.git' || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      try {
+        if (!isPathInside(realRepo, fs.realpathSync(full))) continue;
+      } catch {
+        continue;
+      }
+      walk(full, depth + 1);
+    }
+  };
+
+  walk(searchBase, 0);
+  return candidates;
+}
+
+async function withCheckedOutSource(parsedSource, fn) {
+  let checkoutRoot = '';
+  let tmpDir = '';
+  try {
+    if (parsedSource.kind === 'local' && !fs.existsSync(path.join(parsedSource.repoUrl, '.git'))) {
+      checkoutRoot = parsedSource.repoUrl;
+      return await fn(checkoutRoot, '');
+    }
+
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-skill-imp-'));
+    const cloneArgs = ['clone', '--depth', '1'];
+    if (parsedSource.branch) cloneArgs.push('--branch', parsedSource.branch);
+    cloneArgs.push('--', parsedSource.repoUrl, tmpDir);
+
+    const res = await execSafeAsync('git', cloneArgs, {
+      timeoutMs: 25000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
+    if (!res.ok) {
+      throw new Error(`git clone failed: ${res.stderr || res.stdout || `exit ${res.code}`}`);
+    }
+    const shaRes = execSafeSync('git', ['-C', tmpDir, 'rev-parse', '--short=12', 'HEAD'], { timeoutMs: 3000 });
+    const commitSha = shaRes.ok ? shaRes.stdout.trim() : '';
+    const branchRes = execSafeSync('git', ['-C', tmpDir, 'rev-parse', '--abbrev-ref', 'HEAD'], { timeoutMs: 3000 });
+    const resolvedBranch = parsedSource.branch || (branchRes.ok ? branchRes.stdout.trim() : 'main');
+    return await fn(tmpDir, commitSha, resolvedBranch);
+  } finally {
+    if (tmpDir && fs.existsSync(tmpDir)) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+}
+
+async function handleSkillsImport(paths, args) {
+  const action = String(args?.action || '').trim();
+  const registry = readVaultRegistry(paths);
+
+  if (action === 'discover' || action === 'install') {
+    const parsedSource = parseImportSource(args?.source, args?.branch, args?.subpath);
+    return withCheckedOutSource(parsedSource, async (repoRoot, commitSha, resolvedBranch) => {
+      const found = scanSkillsInRepoRoot(repoRoot, parsedSource.subpath, parsedSource.filterSkill);
+      if (action === 'discover') {
+        return {
+          ok: true,
+          source: { ...parsedSource, branch: resolvedBranch || parsedSource.branch, commitSha },
+          candidates: found.map(({ absDir, ...rest }) => ({
+            ...rest,
+            alreadyInVault: fs.existsSync(path.join(paths.skillVaultDir, rest.name, 'SKILL.md')),
+          })),
+        };
+      }
+
+      const selectedSet = Array.isArray(args?.skillNames) && args.skillNames.length > 0 ? new Set(args.skillNames) : null;
+      const toInstall = found.filter((c) => (!selectedSet || selectedSet.has(c.name)) && !ALLOWED_SKILL_SET.has(c.name));
+      if (toInstall.length === 0) {
+        throw new Error('No matching non-core skills selected or found to install.');
+      }
+
+      const requestedTargets = sanitizeTargetsInput(args?.targets, false);
+      const installed = [];
+      for (const cand of toInstall) {
+        const destDir = path.join(paths.skillVaultDir, cand.name);
+        if (fs.existsSync(destDir)) fs.rmSync(destDir, { recursive: true, force: true });
+        copyDirRecursive(cand.absDir, destDir);
+        const sec = auditSkillSecurity(destDir);
+        const blocked = isVaultBlockedForActivation(sec, { riskOverride: false });
+        const prev = registry.items[cand.name] || {};
+        registry.items[cand.name] = {
+          ...prev,
+          tags: prev.tags?.length ? prev.tags : normalizeTags(args?.tags || ['imported']),
+          targets: blocked ? { agy: false, claude: false, codex: false, opencode: false } : requestedTargets,
+          riskOverride: false,
+          gitSource: {
+            repoUrl: parsedSource.repoUrl,
+            branch: resolvedBranch || parsedSource.branch || 'main',
+            subpath: cand.subpath,
+            commitSha: commitSha || 'local',
+            installedAt: prev.gitSource?.installedAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        };
+        installed.push({ name: cand.name, commitSha: commitSha || 'local', blockedBySecurity: blocked, security: sec });
+      }
+
+      writeVaultRegistry(paths, registry);
+      const rec = reconcileVaultTargets(paths, registry);
+      return { ok: true, installed, reconcile: rec };
+    });
+  }
+
+  if (action === 'update') {
+    const targetNames = args?.skillName
+      ? [assertValidVaultSkillName(args.skillName)]
+      : listVaultSkillDirs(paths.skillVaultDir).filter((n) => Boolean(registry.items[n]?.gitSource?.repoUrl));
+
+    const results = [];
+    for (const skName of targetNames) {
+      const itemCfg = registry.items[skName];
+      const gs = itemCfg?.gitSource;
+      if (!gs?.repoUrl) {
+        results.push({ skillName: skName, status: 'skipped_no_git', ok: true });
+        continue;
+      }
+      const parsedSource = parseImportSource(gs.repoUrl, gs.branch || '', gs.subpath === '.' ? '' : gs.subpath || '');
+      const singleRes = await withCheckedOutSource(parsedSource, async (repoRoot, commitSha) => {
+        if (commitSha && gs.commitSha && commitSha === gs.commitSha && !args?.force) {
+          return { skillName: skName, status: 'up_to_date', commitSha, ok: true };
+        }
+        const found = scanSkillsInRepoRoot(repoRoot, parsedSource.subpath, '');
+        const match = found.find((c) => c.name === skName) || found[0];
+        if (!match) {
+          return { skillName: skName, status: 'not_found_upstream', ok: false };
+        }
+        if (match.security.verdict === 'blocked') {
+          return {
+            skillName: skName,
+            status: 'blocked_by_security',
+            ok: false,
+            reason: match.security.findings[0]?.rule || 'critical',
+          };
+        }
+        const destDir = path.join(paths.skillVaultDir, skName);
+        if (fs.existsSync(destDir)) fs.rmSync(destDir, { recursive: true, force: true });
+        copyDirRecursive(match.absDir, destDir);
+        itemCfg.gitSource = {
+          ...gs,
+          commitSha: commitSha || gs.commitSha,
+          updatedAt: new Date().toISOString(),
+        };
+        return {
+          skillName: skName,
+          status: 'updated',
+          beforeSha: gs.commitSha,
+          afterSha: commitSha,
+          ok: true,
+        };
+      });
+      results.push(singleRes);
+    }
+
+    writeVaultRegistry(paths, registry);
+    const rec = reconcileVaultTargets(paths, registry);
+    return { ok: results.every((r) => r.ok !== false), results, reconcile: rec };
+  }
+
+  throw new Error(`Unsupported app_skills_import action: "${action}"`);
+}
+
+async function handleSkillsPreset(paths, args) {
+  const action = String(args?.action || '').trim();
+  const registry = readVaultRegistry(paths);
+
+  if (action === 'save_preset') {
+    const id = String(args?.presetId || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!id) throw new Error('Valid presetId is required.');
+    const label = String(args?.label || id).trim();
+    const description = String(args?.description || '').trim();
+    const skills = Array.isArray(args?.skills) ? args.skills.filter((s) => SKILL_NAME_REGEX.test(String(s))) : [];
+    const targets = Array.isArray(args?.targets) ? args.targets.filter((t) => ALL_TARGET_KEYS.includes(t)) : ['agy', 'claude', 'codex'];
+    registry.presets[id] = { id, label, description, skills, targets };
+    writeVaultRegistry(paths, registry);
+    return { ok: true, preset: registry.presets[id] };
+  }
+
+  if (action === 'delete_preset') {
+    const id = String(args?.presetId || '').trim();
+    if (!registry.presets[id]) throw new Error(`Preset "${id}" not found.`);
+    delete registry.presets[id];
+    writeVaultRegistry(paths, registry);
+    return { ok: true, deletedPreset: id };
+  }
+
+  if (action === 'apply_preset') {
+    const id = String(args?.presetId || '').trim();
+    const preset = registry.presets[id];
+    if (!preset) throw new Error(`Preset "${id}" not found.`);
+    const applyTargets = Array.isArray(preset.targets) && preset.targets.length > 0 ? preset.targets : ALL_TARGET_KEYS;
+    const explicitSet = new Set(Array.isArray(preset.skills) ? preset.skills : []);
+    const matchTags = Array.isArray(preset.matchTags) ? new Set(preset.matchTags) : null;
+
+    for (const skName of listVaultSkillDirs(paths.skillVaultDir)) {
+      if (!registry.items[skName]) {
+        registry.items[skName] = { tags: [], targets: { agy: false, claude: false, codex: false, opencode: false } };
+      }
+      const itemCfg = registry.items[skName];
+      const sec = auditSkillSecurity(path.join(paths.skillVaultDir, skName));
+      const blocked = isVaultBlockedForActivation(sec, itemCfg);
+      const shouldEnable =
+        !blocked &&
+        (explicitSet.size > 0
+          ? explicitSet.has(skName)
+          : matchTags
+          ? (itemCfg.tags || []).some((t) => matchTags.has(t))
+          : false);
+
+      const nextTargets = { ...(itemCfg.targets || { agy: false, claude: false, codex: false, opencode: false }) };
+      for (const t of applyTargets) {
+        nextTargets[t] = shouldEnable;
+      }
+      itemCfg.targets = nextTargets;
+    }
+
+    writeVaultRegistry(paths, registry);
+    const rec = reconcileVaultTargets(paths, registry);
+    return { ok: true, appliedPreset: id, reconcile: rec };
+  }
+
+  if (action === 'set_workspace_skills') {
+    const rawWs = String(args?.workspacePath || '').trim();
+    if (!rawWs) throw new Error('workspacePath is required.');
+    const wsPath = path.resolve(rawWs);
+    if (!fs.existsSync(wsPath) || !fs.statSync(wsPath).isDirectory()) {
+      throw new Error(`Workspace directory not found: ${wsPath}`);
+    }
+    const skillNames = Array.isArray(args?.skillNames)
+      ? [...new Set(args.skillNames.map((s) => assertValidVaultSkillName(s)))]
+      : [];
+    const wsSkillsJson = path.join(wsPath, '.agents', 'skills.json');
+    fs.mkdirSync(path.join(wsPath, '.agents'), { recursive: true });
+    reconcileSkillsJsonFile(wsSkillsJson, paths.skillVaultDir, skillNames);
+    return { ok: true, workspacePath: wsPath, skillsJsonPath: wsSkillsJson, skillNames };
+  }
+
+  throw new Error(`Unsupported app_skills_preset action: "${action}"`);
+}
+
+async function handleSkillsAudit(paths, args) {
+  const registry = readVaultRegistry(paths);
+  const workspacesList = readWorkspacesList(paths);
+  const state = buildSkillsManagerState(paths, workspacesList);
+  const targetName = args?.skillName ? String(args.skillName).trim() : '';
+  const audited = targetName ? state.items.filter((i) => i.name === targetName) : state.items;
+
+  // Enforce auto-demotion if any vault skill became blocked after external edit
+  let demoted = [];
+  for (const it of audited) {
+    if (it.origin === 'vault' && isVaultBlockedForActivation(it.security, registry.items[it.name])) {
+      const cfg = registry.items[it.name];
+      if (cfg && Object.values(cfg.targets || {}).some(Boolean)) {
+        cfg.targets = { agy: false, claude: false, codex: false, opencode: false };
+        demoted.push(it.name);
+      }
+    }
+  }
+  if (demoted.length > 0) {
+    writeVaultRegistry(paths, registry);
+    reconcileVaultTargets(paths, registry);
+  }
+  return {
+    ok: true,
+    auditedCount: audited.length,
+    demoted,
+    summary: state.summary,
+    findings: audited.filter((i) => i.security.verdict !== 'safe').map((i) => ({
+      id: i.id,
+      name: i.name,
+      origin: i.origin,
+      security: i.security,
+    })),
+  };
 }
 
 async function handleManageQuota(paths, args) {
@@ -1490,7 +3606,7 @@ const TOOLS = [
     name: 'agy_local_arch_sync',
     title: 'Local Architecture Sync',
     description:
-      'Run local architecture sync (agy-arch-sync / agy-arch-sync.ps1) on this workstation, probe Language Server & Gatekeeper, and report commit & schema_version.',
+      'Run local architecture sync (agy-arch-sync / agy-arch-sync.ps1) and upgrade external frontier CLIs (@latest) on this workstation, probe Language Server & Gatekeeper, and report commit & schema_version.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1501,6 +3617,10 @@ const TOOLS = [
         workspacePath: {
           type: 'string',
           description: 'Optional workspace path to register and sync.',
+        },
+        skipCliUpgrade: {
+          type: 'boolean',
+          description: 'Skip automatic external CLI (@latest) upgrades during this sync run.',
         },
       },
       additionalProperties: false,
@@ -1532,13 +3652,14 @@ const TOOLS = [
   },
   {
     name: 'app_run_sync',
-    description: 'Execute local sync, force sync, and/or Fleet SSE broadcast from the UI.',
+    description: 'Execute local sync (with optional CLI upgrades), force sync, and/or Fleet SSE broadcast from the UI.',
     _meta: APP_ONLY_META,
     inputSchema: {
       type: 'object',
       properties: {
         mode: { type: 'string', enum: ['local', 'force_local', 'fleet_push', 'local_and_fleet'] },
         workspacePath: { type: 'string' },
+        skipCliUpgrade: { type: 'boolean' },
       },
       required: ['mode'],
       additionalProperties: false,
@@ -1580,12 +3701,29 @@ const TOOLS = [
   },
   {
     name: 'app_probe_clis',
-    description: 'Probe installed versions and authentication readiness of Codex, Claude, and OpenCode CLIs.',
+    description: 'Probe installed versions, npm @latest versions, and authentication readiness of Codex, Claude, and OpenCode CLIs.',
     _meta: APP_ONLY_META,
     inputSchema: {
       type: 'object',
       properties: {
         deepAuthCheck: { type: 'boolean' },
+        refreshLatest: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'app_upgrade_clis',
+    description: 'Upgrade installed external frontier CLIs (codex, claude, opencode) to @latest from the UI.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targets: {
+          type: 'array',
+          items: { type: 'string', enum: ['codex', 'claude', 'opencode'] },
+        },
+        force: { type: 'boolean' },
       },
       additionalProperties: false,
     },
@@ -1647,6 +3785,91 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'app_skills_manage',
+    description: 'Create, read, update, fork, adopt, toggle CLI targets, promote to fleet, or delete Vault skills.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['create', 'update_content', 'read_content', 'set_targets', 'adopt', 'fork_to_vault', 'toggle_fleet', 'delete', 'save_settings'],
+        },
+        skillName: { type: 'string' },
+        targetName: { type: 'string' },
+        cliSource: { type: 'string', enum: ['claude', 'codex', 'opencode'] },
+        filePath: { type: 'string' },
+        dirPath: { type: 'string' },
+        description: { type: 'string' },
+        body: { type: 'string' },
+        rawMarkdown: { type: 'string' },
+        slashCommand: { type: 'boolean' },
+        tags: { type: 'array', items: { type: 'string' } },
+        targets: { type: 'object' },
+        allowRiskOverride: { type: 'boolean' },
+        fleetEnabled: { type: 'boolean' },
+        removeFromFleet: { type: 'boolean' },
+        linkMode: { type: 'string', enum: ['auto', 'symlink', 'copy'] },
+        targetPaths: { type: 'object' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'app_skills_import',
+    description: 'Discover, security-scan, install, or update skills from GitHub, HTTPS git URLs, or local paths.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['discover', 'install', 'update'] },
+        source: { type: 'string' },
+        branch: { type: 'string' },
+        subpath: { type: 'string' },
+        skillNames: { type: 'array', items: { type: 'string' } },
+        skillName: { type: 'string' },
+        targets: { type: 'object' },
+        tags: { type: 'array', items: { type: 'string' } },
+        force: { type: 'boolean' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'app_skills_preset',
+    description: 'Apply/save/delete skill presets or assign Vault skills to a workspace .agents/skills.json.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['apply_preset', 'save_preset', 'delete_preset', 'set_workspace_skills'] },
+        presetId: { type: 'string' },
+        label: { type: 'string' },
+        description: { type: 'string' },
+        skills: { type: 'array', items: { type: 'string' } },
+        targets: { type: 'array', items: { type: 'string' } },
+        workspacePath: { type: 'string' },
+        skillNames: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'app_skills_audit',
+    description: 'Run Zero-Trust security scan across all discovered skills and enforce safety locks.',
+    _meta: APP_ONLY_META,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        skillName: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function readAppHtml() {
@@ -1703,6 +3926,7 @@ async function handleToolCall(name, args = {}) {
       const res = await runLocalArchSync(paths, {
         force: Boolean(args?.force),
         workspacePath: args?.workspacePath || '',
+        skipCliUpgrade: Boolean(args?.skipCliUpgrade),
       });
       return {
         isError: !res.ok,
@@ -1722,6 +3946,18 @@ async function handleToolCall(name, args = {}) {
         fleetOnline: state.fleet?.online,
         fleetNodesCount: Array.isArray(state.fleet?.nodes) ? state.fleet.nodes.length : 0,
         skills: state.skills.map((s) => ({ name: s.name, enabled: s.enabled, slashCommand: s.slashCommand })),
+        clis: Object.fromEntries(
+          Object.values(state.clis?.pools || {}).map((c) => [
+            c.cli,
+            {
+              installed: c.installed,
+              version: c.installedSemver || c.version,
+              latestVersion: c.latestVersion,
+              updateAvailable: c.updateAvailable,
+              authStatus: c.authStatus,
+            },
+          ])
+        ),
         quotaReserveMode: Boolean(state.quota?.quotaFile?.reserve_passthrough_mode),
         quotaRemainingPct:
           state.quota?.meter?.five_hour_remaining_pct ?? state.quota?.quotaFile?.gemini_remaining_pct ?? null,
@@ -1743,6 +3979,7 @@ async function handleToolCall(name, args = {}) {
         localRes = await runLocalArchSync(paths, {
           force: mode === 'force_local',
           workspacePath: args?.workspacePath || '',
+          skipCliUpgrade: Boolean(args?.skipCliUpgrade),
         });
         syncLog.push(localRes.output || (localRes.ok ? 'Local sync completed.' : 'Local sync failed.'));
       }
@@ -1789,8 +4026,20 @@ async function handleToolCall(name, args = {}) {
     }
 
     if (name === 'app_probe_clis') {
-      const clis = await probeExternalClis(Boolean(args?.deepAuthCheck));
+      const refreshLatest = Boolean(args?.refreshLatest || args?.deepAuthCheck);
+      const clis = await probeExternalClis(Boolean(args?.deepAuthCheck), { includeLatest: true, refreshLatest });
       const out = { ok: true, clis };
+      return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
+    }
+
+    if (name === 'app_upgrade_clis') {
+      const res = await upgradeExternalClis(paths, {
+        targets: args?.targets,
+        force: Boolean(args?.force),
+        quiet: false,
+      });
+      const state = await buildFullDashboardState(paths);
+      const out = { ...res, state };
       return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
     }
 
@@ -1822,6 +4071,40 @@ async function handleToolCall(name, args = {}) {
       return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
     }
 
+    if (name === 'app_skills_manage') {
+      const res = await handleSkillsManage(paths, args);
+      if (args?.action === 'read_content') {
+        return { content: [{ type: 'text', text: JSON.stringify(res) }], structuredContent: res };
+      }
+      const state = await buildFullDashboardState(paths);
+      const out = { ...res, state };
+      return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
+    }
+
+    if (name === 'app_skills_import') {
+      const res = await handleSkillsImport(paths, args);
+      if (args?.action === 'discover') {
+        return { content: [{ type: 'text', text: JSON.stringify(res) }], structuredContent: res };
+      }
+      const state = await buildFullDashboardState(paths);
+      const out = { ...res, state };
+      return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
+    }
+
+    if (name === 'app_skills_preset') {
+      const res = await handleSkillsPreset(paths, args);
+      const state = await buildFullDashboardState(paths);
+      const out = { ...res, state };
+      return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
+    }
+
+    if (name === 'app_skills_audit') {
+      const res = await handleSkillsAudit(paths, args);
+      const state = await buildFullDashboardState(paths);
+      const out = { ...res, state };
+      return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
+    }
+
     throw new Error(`Unknown tool: ${name}`);
   } catch (err) {
     return {
@@ -1833,7 +4116,7 @@ async function handleToolCall(name, args = {}) {
 }
 
 // =============================================================================
-// CLI Mode (--apply-skill-toggles) vs Stdio MCP JSON-RPC 2.0 Loop
+// CLI Modes (--apply-skill-toggles, --upgrade-clis) vs Stdio MCP JSON-RPC 2.0 Loop
 // =============================================================================
 if (process.argv.includes('--apply-skill-toggles')) {
   let targetRoot = PLUGIN_ROOT;
@@ -1844,8 +4127,56 @@ if (process.argv.includes('--apply-skill-toggles')) {
   const paths = resolvePaths();
   paths.pluginRoot = targetRoot;
   reconcileSkillDirectories(targetRoot, paths);
+  try {
+    reconcileVaultTargets(paths);
+  } catch {}
   process.exit(0);
 }
+
+if (process.argv.includes('--upgrade-clis')) {
+  const quiet = process.argv.includes('--quiet') || process.argv.includes('-q');
+  const force = process.argv.includes('--force') || process.argv.includes('-f');
+  const detach = process.argv.includes('--detach');
+  const jsonOut = process.argv.includes('--json');
+  const targetsArg = process.argv.find((a) => a.startsWith('--targets='));
+  const targets = targetsArg
+    ? targetsArg
+        .slice('--targets='.length)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : ['codex', 'claude', 'opencode'];
+
+  if (detach) {
+    const childArgs = [__filename, '--upgrade-clis', '--quiet'];
+    if (force) childArgs.push('--force');
+    if (targetsArg) childArgs.push(targetsArg);
+    const child = spawn(process.execPath, childArgs, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: process.env,
+    });
+    child.unref();
+    process.exit(0);
+  }
+
+  (async () => {
+    const paths = resolvePaths();
+    const res = await upgradeExternalClis(paths, { targets, force, quiet });
+    if (jsonOut) {
+      process.stdout.write(JSON.stringify(res.summary || res, null, 2) + '\n');
+    } else if (!quiet && res.output) {
+      for (const line of res.output.split('\n')) {
+        process.stdout.write(`  🤖 ${line}\n`);
+      }
+    }
+    process.exit(0);
+  })().catch((err) => {
+    if (!quiet) process.stderr.write(`  ⚠️  CLI auto-upgrade warning: ${err.message}\n`);
+    process.exit(0);
+  });
+} else {
 
 function sendResponse(msg) {
   process.stdout.write(JSON.stringify(msg) + '\n');
@@ -1946,3 +4277,4 @@ process.stdin.on('data', (chunk) => {
     } catch {}
   }
 });
+}

@@ -4,9 +4,9 @@
 # =============================================================================
 # Improvements over v1 (2026-11-05):
 #   1. Tier routing (`--tier ui|backend|deep`):
-#      - ui      -> gpt-5.6-terra (effort=medium, multi_agent=false)
-#      - backend -> gpt-6-astra   (effort=high,   multi_agent=false) [DEFAULT]
-#      - deep    -> gpt-6-astra   (effort=xhigh,  bounded max 2 subagents)
+#      - ui      -> gpt-6.1-terra (effort=medium, multi_agent=false)
+#      - backend -> gpt-6.3-astra (effort=high,   multi_agent=false) [DEFAULT]
+#      - deep    -> gpt-6.3-astra (effort=xhigh,  bounded max 2 subagents)
 #   2. Single-Writer Workspace Safety: if `<workdir>/.agents/hooks.json` exists,
 #      unconditionally runs in `-s read-only` Patch/Plan Producer mode.
 # =============================================================================
@@ -118,16 +118,16 @@ CFG_FILE="${MODEL_ROUTING_FILE:-${HOME}/.gemini/config/model-routing.json}"
 if [ -f "$CFG_FILE" ] && command -v jq >/dev/null 2>&1; then
   DEFAULT_UI_MODEL=$(jq -r '.pools.pool_b.models.t2_ui.primary // "gpt-6.1-terra"' "$CFG_FILE" 2>/dev/null || echo "gpt-6.1-terra")
   DEFAULT_UI_EFFORT=$(jq -r '.pools.pool_b.models.t2_ui.primary_effort // "medium"' "$CFG_FILE" 2>/dev/null || echo "medium")
-  DEFAULT_BACKEND_MODEL=$(jq -r '.pools.pool_b.models.t3_backend.primary // "gpt-6.1-sol"' "$CFG_FILE" 2>/dev/null || echo "gpt-6.1-sol")
+  DEFAULT_BACKEND_MODEL=$(jq -r '.pools.pool_b.models.t3_backend.primary // "gpt-6.3-astra"' "$CFG_FILE" 2>/dev/null || echo "gpt-6.3-astra")
   DEFAULT_BACKEND_EFFORT=$(jq -r '.pools.pool_b.models.t3_backend.primary_effort // "high"' "$CFG_FILE" 2>/dev/null || echo "high")
-  DEFAULT_DEEP_MODEL=$(jq -r '.pools.pool_b.models.t4_deep.primary // "gpt-6-astra"' "$CFG_FILE" 2>/dev/null || echo "gpt-6-astra")
+  DEFAULT_DEEP_MODEL=$(jq -r '.pools.pool_b.models.t4_deep.primary // "gpt-6.3-astra"' "$CFG_FILE" 2>/dev/null || echo "gpt-6.3-astra")
   DEFAULT_DEEP_EFFORT=$(jq -r '.pools.pool_b.models.t4_deep.primary_effort // "xhigh"' "$CFG_FILE" 2>/dev/null || echo "xhigh")
   DEFAULT_FLASH_MODEL=$(jq -r '.pools.pool_b.models.t1_reserve.primary // "gpt-6-luna"' "$CFG_FILE" 2>/dev/null || echo "gpt-6-luna")
   DEFAULT_FLASH_EFFORT=$(jq -r '.pools.pool_b.models.t1_reserve.primary_effort // "low"' "$CFG_FILE" 2>/dev/null || echo "low")
 else
   DEFAULT_UI_MODEL="gpt-6.1-terra"; DEFAULT_UI_EFFORT="medium"
-  DEFAULT_BACKEND_MODEL="gpt-6.1-sol"; DEFAULT_BACKEND_EFFORT="high"
-  DEFAULT_DEEP_MODEL="gpt-6-astra"; DEFAULT_DEEP_EFFORT="xhigh"
+  DEFAULT_BACKEND_MODEL="gpt-6.3-astra"; DEFAULT_BACKEND_EFFORT="high"
+  DEFAULT_DEEP_MODEL="gpt-6.3-astra"; DEFAULT_DEEP_EFFORT="xhigh"
   DEFAULT_FLASH_MODEL="gpt-6-luna"; DEFAULT_FLASH_EFFORT="low"
 fi
 

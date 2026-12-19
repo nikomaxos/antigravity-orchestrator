@@ -102,6 +102,13 @@ if ($oldSha -eq $newSha) {
     $transition = "Already up-to-date ($newSha)"
 }
 
+$codexVer = try { ((& codex --version 2>$null) | Select-Object -First 1) } catch { "not installed" }
+if (-not $codexVer) { $codexVer = "not installed" }
+$claudeVer = try { ((& claude --version 2>$null) | Select-Object -First 1) } catch { "not installed" }
+if (-not $claudeVer) { $claudeVer = "not installed" }
+$ocVer = try { ((& opencode --version 2>$null) | Select-Object -First 1) } catch { "not installed" }
+if (-not $ocVer) { $ocVer = "not installed" }
+
 Write-Host ""
 Write-Host "----------------------------------------------------------" -ForegroundColor DarkCyan
 Write-Host "  Sync Results / Αποτελέσματα Συγχρονισμού" -ForegroundColor DarkCyan
@@ -109,6 +116,7 @@ Write-Host "----------------------------------------------------------" -Foregro
 Write-Host "  🖥️  OS:              $osDesc" -ForegroundColor White
 Write-Host "  🔄 Git Version:     $transition" -ForegroundColor White
 Write-Host "  🎛️  Model Routing:   $routingInfo" -ForegroundColor White
+Write-Host "  🤖 External CLIs:   codex ($codexVer) · claude ($claudeVer) · opencode ($ocVer)" -ForegroundColor White
 Write-Host "  📁 Workspace:       $WorkspacePath" -ForegroundColor White
 Write-Host "  🛡️  Gatekeeper:      $gkStatus" -ForegroundColor White
 Write-Host "  ⏱️  Timestamp:       $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))" -ForegroundColor White

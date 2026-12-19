@@ -9,6 +9,7 @@
 param(
     [switch]$Quiet = $false,
     [switch]$Force = $false,
+    [switch]$SkipCliUpgrade = $false,
     [string]$WorkspacePath = ""
 )
 
@@ -311,6 +312,24 @@ $srcFleet = Join-Path $repoDir "fleet"
 if (Test-Path $srcFleet) {
     New-Item -ItemType Directory -Path $fleetLib -Force | Out-Null
     Copy-Item -Path "$srcFleet\*" -Destination $fleetLib -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# Auto-upgrade external frontier CLIs (codex, claude, opencode) to @latest
+if (-not $SkipCliUpgrade -and ($env:AGY_SKIP_CLI_UPGRADE -ne "1")) {
+    $orchMcpUpgrade = Join-Path $configDir "plugins\agy-orchestrator\bin\agy-orchestrator-mcp.js"
+    if (-not (Test-Path $orchMcpUpgrade)) {
+        $orchMcpUpgrade = Join-Path $repoDir "global\gemini\config\plugins\agy-orchestrator\bin\agy-orchestrator-mcp.js"
+    }
+    if ((Test-Path $orchMcpUpgrade) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+        try {
+            if ($Quiet) {
+                & node "$orchMcpUpgrade" --upgrade-clis --detach 2>$null | Out-Null
+            } else {
+                Write-Log "🤖 Checking external frontier CLIs (codex, claude, opencode) for @latest updates..." "Cyan"
+                & node "$orchMcpUpgrade" --upgrade-clis
+            }
+        } catch {}
+    }
 }
 
 # Migrate legacy 30-minute Scheduled Task to 1x Daily (silent via wscript.exe)

@@ -68,6 +68,11 @@ if [ "$OLD_SHA" = "$NEW_SHA" ]; then
   TRANSITION="Already up-to-date (${NEW_SHA})"
 fi
 
+CLI_PATH_EXT="${USER_HOME}/.local/bin:${USER_HOME}/.opencode/bin:${USER_HOME}/.npm-global/bin:${PATH}"
+CODEX_V=$(PATH="$CLI_PATH_EXT" codex --version 2>/dev/null | head -n1 || echo "not installed")
+CLAUDE_V=$(PATH="$CLI_PATH_EXT" claude --version 2>/dev/null | head -n1 || echo "not installed")
+OPENCODE_V=$(PATH="$CLI_PATH_EXT" opencode --version 2>/dev/null | head -n1 || echo "not installed")
+
 echo ""
 echo "----------------------------------------------------------"
 echo "  Sync Results / Αποτελέσματα Συγχρονισμού"
@@ -75,6 +80,7 @@ echo "----------------------------------------------------------"
 echo "  🖥️  OS:              ${OS_TYPE} (${ARCH_TYPE})"
 echo "  🔄 Git Version:     ${TRANSITION}"
 echo "  🎛️  Model Routing:   ${ROUTING_INFO}"
+echo "  🤖 External CLIs:   codex (${CODEX_V}) · claude (${CLAUDE_V}) · opencode (${OPENCODE_V})"
 echo "  📁 Workspace:       ${CURRENT_WS}"
 echo "  🛡️  Gatekeeper:      ${GK_STATUS}"
 echo "  ⏱️  Timestamp:       $(date -u +%Y-%m-%dT%H:%M:%SZ)"

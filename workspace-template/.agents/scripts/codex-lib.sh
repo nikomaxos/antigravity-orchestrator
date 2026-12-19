@@ -32,15 +32,15 @@ CODEX_REVIEW_SCHEMA="${CODEX_SCRIPTS_DIR}/codex-review-schema.json"
 LLM_COUNCIL_SECRETS="/home/nick/.config/llm-council/secrets.env"
 
 # --- Default Model Routing (Dynamic from model-routing.json with Safe Defaults) ---
-CODEX_RCA_MODEL="${CODEX_RCA_MODEL:-gpt-6-astra}"
+CODEX_RCA_MODEL="${CODEX_RCA_MODEL:-gpt-6.3-astra}"
 CODEX_RCA_EFFORT="${CODEX_RCA_EFFORT:-xhigh}"
-CODEX_REVIEW_MODEL="${CODEX_REVIEW_MODEL:-gpt-6-astra}"
+CODEX_REVIEW_MODEL="${CODEX_REVIEW_MODEL:-gpt-6.3-astra}"
 CODEX_REVIEW_EFFORT="${CODEX_REVIEW_EFFORT:-high}"
 
 # Tier-specific Review Routing (R1: light UI/test, R2: standard CRUD, R3: critical)
 CODEX_R1_MODEL="gpt-6.1-terra"; CODEX_R1_EFFORT="medium"
 CODEX_R2_MODEL="gpt-6.1-sol";   CODEX_R2_EFFORT="high"
-CODEX_R3_MODEL="gpt-6-astra";   CODEX_R3_EFFORT="high"
+CODEX_R3_MODEL="gpt-6.3-astra"; CODEX_R3_EFFORT="high"
 
 CLAUDE_R1_MODEL="claude-sonnet-5-5"; CLAUDE_R1_FALLBACK="sonnet"; CLAUDE_R1_EFFORT="medium"
 CLAUDE_R2_MODEL="claude-sonnet-5-5"; CLAUDE_R2_FALLBACK="sonnet"; CLAUDE_R2_EFFORT="high"
@@ -126,7 +126,7 @@ llm_load_model_routing() {
     CODEX_R1_EFFORT=$(llm_validate_effort "$(_jq_review '.review_cascades.r1.pool_b.effort // "medium"' 'medium')" "medium")
     CODEX_R2_MODEL=$(llm_validate_model "$(_jq_review '.review_cascades.r2.pool_b.model // "gpt-6.1-sol"' 'gpt-6.1-sol')" "gpt-6.1-sol")
     CODEX_R2_EFFORT=$(llm_validate_effort "$(_jq_review '.review_cascades.r2.pool_b.effort // "high"' 'high')" "high")
-    CODEX_R3_MODEL=$(llm_validate_model "$(_jq_review '.review_cascades.r3.pool_b.model // "gpt-6-astra"' 'gpt-6-astra')" "gpt-6-astra")
+    CODEX_R3_MODEL=$(llm_validate_model "$(_jq_review '.review_cascades.r3.pool_b.model // "gpt-6.3-astra"' 'gpt-6.3-astra')" "gpt-6.3-astra")
     CODEX_R3_EFFORT=$(llm_validate_effort "$(_jq_review '.review_cascades.r3.pool_b.effort // "high"' 'high')" "high")
     CODEX_REVIEW_MODEL="${CODEX_R3_MODEL}"
     CODEX_REVIEW_EFFORT="${CODEX_R3_EFFORT}"
@@ -153,7 +153,7 @@ llm_load_model_routing() {
   fi
 
   if [ -f "$active_cfg" ] && command -v jq >/dev/null 2>&1; then
-    CODEX_RCA_MODEL=$(llm_validate_model "$(jq -r '.pools.pool_b.models.rca.primary // "gpt-6-astra"' "$active_cfg" 2>/dev/null || echo "gpt-6-astra")" "gpt-6-astra")
+    CODEX_RCA_MODEL=$(llm_validate_model "$(jq -r '.pools.pool_b.models.rca.primary // "gpt-6.3-astra"' "$active_cfg" 2>/dev/null || echo "gpt-6.3-astra")" "gpt-6.3-astra")
     CODEX_RCA_EFFORT=$(llm_validate_effort "$(jq -r '.pools.pool_b.models.rca.primary_effort // "xhigh"' "$active_cfg" 2>/dev/null || echo "xhigh")" "xhigh")
     CLAUDE_RCA_MODEL=$(llm_validate_model "$(jq -r '.pools.pool_c.models.rca.primary // "claude-sonnet-5-5"' "$active_cfg" 2>/dev/null || echo "claude-sonnet-5-5")" "claude-sonnet-5-5")
     CLAUDE_RCA_FALLBACK=$(llm_validate_model "$(jq -r '.pools.pool_c.models.rca.fallback // "sonnet"' "$active_cfg" 2>/dev/null || echo "sonnet")" "sonnet")
@@ -748,7 +748,7 @@ codex_attach_file() {  # $1 = filepath, [$2 = max_bytes]
   fi
 }
 
-codex_pool_in_cooldown() {  # $1 = provider_model (e.g. "codex:gpt-6-astra"), $2 = cooldown_secs (fallback)
+codex_pool_in_cooldown() {  # $1 = provider_model (e.g. "codex:gpt-6.3-astra"), $2 = cooldown_secs (fallback)
   local pm="$1"
   if pool_cooldown_is_active "$pm" >/dev/null 2>&1; then
     return 0

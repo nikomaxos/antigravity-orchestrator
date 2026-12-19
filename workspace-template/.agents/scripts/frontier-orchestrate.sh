@@ -12,15 +12,15 @@
 #   --tier ui      (T2 React/TS/UI/Tests):
 #       Pool C (Claude Sonnet 5.5 med) -> Pool B (Codex gpt-6.1-terra med / sol)
 #   --tier backend (T3 Multi-Service/CRUD/Flyway):
-#       Pool B (Codex gpt-6.1-sol high / astra) -> Pool C (Claude Sonnet 5.5 high)
+#       Pool B (Codex gpt-6.3-astra high / sol) -> Pool C (Claude Sonnet 5.5 high)
 #   --tier deep    (T4 Concurrency/SMPP/Hardware/Security/Architecture):
-#       Pool B (Codex gpt-6-astra xhigh / sol) -> Pool C (Claude Sonnet 5.5 high; --opus opt-in)
+#       Pool B (Codex gpt-6.3-astra xhigh / sol) -> Pool C (Claude Sonnet 5.5 high; --opus opt-in)
 #   --tier flash   (T1 Reserve Replacement / Fast Read-Only Triage):
 #       Pool C (Claude Sonnet 5.5 low) -> Pool B (Codex gpt-6-luna / reserve low)
 #
 # Exit Codes:
 #   0 — External frontier pool succeeded (response printed to stdout & saved to .agent-reports/codex/frontier-latest.md)
-#   2 — All automated external frontier pools (B/C) are exhausted/unavailable; caller MUST fall back to Pool A (Gemini 4 Hydrogen/Neon/Carbon)
+#   2 — All automated external frontier pools (B/C) are exhausted/unavailable; caller MUST fall back to Pool A (Gemini Helium/Hydrogen/Neon/Carbon)
 #   1 — Invalid arguments or usage error
 # =============================================================================
 set -euo pipefail
@@ -46,8 +46,8 @@ Usage:
 Options:
   --tier <ui|backend|deep|flash>  Task tier routing cascade (default: backend; DeepSeek/Pool D is manual-only via /opencode):
                                     - ui      (T2): Pool C (Claude Sonnet 5.5) -> Pool B (Codex gpt-6.1-terra medium / sol)
-                                    - backend (T3): Pool B (Codex gpt-6.1-sol high / astra) -> Pool C (Claude Sonnet 5.5 high)
-                                    - deep    (T4): Pool B (Codex gpt-6-astra xhigh / sol) -> Pool C (Claude Sonnet 5.5 high; --opus opt-in)
+                                    - backend (T3): Pool B (Codex gpt-6.3-astra high / sol) -> Pool C (Claude Sonnet 5.5 high)
+                                    - deep    (T4): Pool B (Codex gpt-6.3-astra xhigh / sol) -> Pool C (Claude Sonnet 5.5 high; --opus opt-in)
                                     - flash   (T1): Pool C (Claude Sonnet 5.5 low) -> Pool B (Codex gpt-6-luna / reserve low)
   --opus                          Opt into Claude Opus 5.5 on Pool C for bounded --tier deep tasks
   -p, --prompt "<text>"           Task prompt (can also be passed as positional args or via stdin)
@@ -56,7 +56,7 @@ Options:
 
 Exit Codes:
   0  Success (frontier output written to stdout and .agent-reports/codex/frontier-latest.md)
-  2  All automated external pools (B/C) exhausted/rate-limited -> Fall back to Pool A (Gemini 4 Hydrogen/Neon/Carbon)
+  2  All automated external pools (B/C) exhausted/rate-limited -> Fall back to Pool A (Gemini Helium/Hydrogen/Neon/Carbon)
   1  Usage / argument error
 EOF
 }
@@ -233,13 +233,13 @@ TIER_UI_B_MODEL="gpt-6.1-terra"
 TIER_UI_B_FALLBACK="gpt-6.1-sol"
 TIER_UI_B_EFFORT="medium"
 
-TIER_BACKEND_B_MODEL="gpt-6.1-sol"
-TIER_BACKEND_B_FALLBACK="gpt-6-astra"
+TIER_BACKEND_B_MODEL="gpt-6.3-astra"
+TIER_BACKEND_B_FALLBACK="gpt-6.1-sol"
 TIER_BACKEND_B_EFFORT="high"
 TIER_BACKEND_C_MODEL="claude-sonnet-5-5"
 TIER_BACKEND_C_EFFORT="high"
 
-TIER_DEEP_B_MODEL="gpt-6-astra"
+TIER_DEEP_B_MODEL="gpt-6.3-astra"
 TIER_DEEP_B_FALLBACK="gpt-6.1-sol"
 TIER_DEEP_B_EFFORT="xhigh"
 TIER_DEEP_C_MODEL="claude-sonnet-5-5"
@@ -261,13 +261,13 @@ if [ -f "$CFG_FILE" ] && command -v jq >/dev/null 2>&1; then
   TIER_UI_B_FALLBACK=$(jq -r '.pools.pool_b.models.t2_ui.fallback // "gpt-6.1-sol"' "$CFG_FILE" 2>/dev/null || echo "$TIER_UI_B_FALLBACK")
   TIER_UI_B_EFFORT=$(jq -r '.pools.pool_b.models.t2_ui.primary_effort // "medium"' "$CFG_FILE" 2>/dev/null || echo "$TIER_UI_B_EFFORT")
 
-  TIER_BACKEND_B_MODEL=$(jq -r '.pools.pool_b.models.t3_backend.primary // "gpt-6.1-sol"' "$CFG_FILE" 2>/dev/null || echo "$TIER_BACKEND_B_MODEL")
-  TIER_BACKEND_B_FALLBACK=$(jq -r '.pools.pool_b.models.t3_backend.fallback // "gpt-6-astra"' "$CFG_FILE" 2>/dev/null || echo "$TIER_BACKEND_B_FALLBACK")
+  TIER_BACKEND_B_MODEL=$(jq -r '.pools.pool_b.models.t3_backend.primary // "gpt-6.3-astra"' "$CFG_FILE" 2>/dev/null || echo "$TIER_BACKEND_B_MODEL")
+  TIER_BACKEND_B_FALLBACK=$(jq -r '.pools.pool_b.models.t3_backend.fallback // "gpt-6.1-sol"' "$CFG_FILE" 2>/dev/null || echo "$TIER_BACKEND_B_FALLBACK")
   TIER_BACKEND_B_EFFORT=$(jq -r '.pools.pool_b.models.t3_backend.primary_effort // "high"' "$CFG_FILE" 2>/dev/null || echo "$TIER_BACKEND_B_EFFORT")
   TIER_BACKEND_C_MODEL=$(jq -r '.pools.pool_c.models.t3_backend.primary // "claude-sonnet-5-5"' "$CFG_FILE" 2>/dev/null || echo "$TIER_BACKEND_C_MODEL")
   TIER_BACKEND_C_EFFORT=$(jq -r '.pools.pool_c.models.t3_backend.primary_effort // "high"' "$CFG_FILE" 2>/dev/null || echo "$TIER_BACKEND_C_EFFORT")
 
-  TIER_DEEP_B_MODEL=$(jq -r '.pools.pool_b.models.t4_deep.primary // "gpt-6-astra"' "$CFG_FILE" 2>/dev/null || echo "$TIER_DEEP_B_MODEL")
+  TIER_DEEP_B_MODEL=$(jq -r '.pools.pool_b.models.t4_deep.primary // "gpt-6.3-astra"' "$CFG_FILE" 2>/dev/null || echo "$TIER_DEEP_B_MODEL")
   TIER_DEEP_B_FALLBACK=$(jq -r '.pools.pool_b.models.t4_deep.fallback // "gpt-6.1-sol"' "$CFG_FILE" 2>/dev/null || echo "$TIER_DEEP_B_FALLBACK")
   TIER_DEEP_B_EFFORT=$(jq -r '.pools.pool_b.models.t4_deep.primary_effort // "xhigh"' "$CFG_FILE" 2>/dev/null || echo "$TIER_DEEP_B_EFFORT")
   TIER_DEEP_C_MODEL=$(jq -r '.pools.pool_c.models.t4_deep.primary // "claude-sonnet-5-5"' "$CFG_FILE" 2>/dev/null || echo "$TIER_DEEP_C_MODEL")
@@ -295,7 +295,7 @@ case "$TIER" in
     fi
     ;;
   backend)
-    # Cascade: Pool B (Codex gpt-6.1-sol / astra) -> Pool C (Claude Sonnet 5.5)
+    # Cascade: Pool B (Codex gpt-6.3-astra / sol) -> Pool C (Claude Sonnet 5.5)
     if try_pool_b_codex "$TIER_BACKEND_B_MODEL" "$TIER_BACKEND_B_EFFORT" "Codex ${TIER_BACKEND_B_MODEL} (${TIER_BACKEND_B_EFFORT})"; then
       SUCCEEDED=1
     elif [ -n "$TIER_BACKEND_B_FALLBACK" ] && try_pool_b_codex "$TIER_BACKEND_B_FALLBACK" "$TIER_BACKEND_B_EFFORT" "Codex ${TIER_BACKEND_B_FALLBACK} (${TIER_BACKEND_B_EFFORT})"; then
@@ -305,7 +305,7 @@ case "$TIER" in
     fi
     ;;
   deep)
-    # Cascade: Pool B (Codex gpt-6-astra / sol) -> Pool C (Claude Sonnet 5.5 high; --opus opt-in)
+    # Cascade: Pool B (Codex gpt-6.3-astra / sol) -> Pool C (Claude Sonnet 5.5 high; --opus opt-in)
     if try_pool_b_codex "$TIER_DEEP_B_MODEL" "$TIER_DEEP_B_EFFORT" "Codex ${TIER_DEEP_B_MODEL} (${TIER_DEEP_B_EFFORT})"; then
       SUCCEEDED=1
     elif [ -n "$TIER_DEEP_B_FALLBACK" ] && try_pool_b_codex "$TIER_DEEP_B_FALLBACK" "$TIER_DEEP_B_EFFORT" "Codex ${TIER_DEEP_B_FALLBACK} (${TIER_DEEP_B_EFFORT})"; then
@@ -337,5 +337,5 @@ if [ "$SUCCEEDED" -eq 1 ] && [ -s "$OUT_FILE" ]; then
 fi
 
 echo "⛔ [Frontier Orchestrator] All automated external frontier pools (B/C) for --tier ${TIER} are exhausted or unavailable (DeepSeek is manual-only via /opencode)." >&2
-echo "➡️  Caller MUST fall back to Pool A (Antigravity Gemini 4 Hydrogen/Neon/Carbon)." >&2
+echo "➡️  Caller MUST fall back to Pool A (Antigravity Gemini Helium/Hydrogen/Neon/Carbon)." >&2
 exit 2

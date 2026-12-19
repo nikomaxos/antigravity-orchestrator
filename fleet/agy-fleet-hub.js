@@ -508,7 +508,7 @@ function writePrivateJsonSafe(filePath, data) {
 
 function defaultOffloadBotsConfig() {
   return {
-    schemaVersion: hubState.schemaVersion || '2026.11.7',
+    schemaVersion: hubState.schemaVersion || '2026.12.2',
     environment: 'STAGING',
     updatedAt: null,
     updatedBy: 'default',
@@ -903,7 +903,7 @@ function validateAndMergeBotsConfig(payload, actor) {
     }
   }
 
-  next.schemaVersion = hubState.schemaVersion || next.schemaVersion || '2026.11.7';
+  next.schemaVersion = hubState.schemaVersion || next.schemaVersion || '2026.12.2';
   next.environment = 'STAGING';
   next.updatedAt = new Date().toISOString();
   next.updatedBy = actor || 'admin';

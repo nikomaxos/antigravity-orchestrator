@@ -511,8 +511,8 @@ function computeBudget(opts = {}) {
 const REPLACEMENTS = {
   t1_replacement: 'Pool C (claude-sonnet-5-5 low) -> Pool B (codex gpt-6-luna low)',
   t2_replacement: 'Pool C (claude-sonnet-5-5 med) -> Pool B (codex gpt-6.1-terra med)',
-  t3_replacement: 'Pool B (codex gpt-6.1-sol high) -> Pool C (claude-sonnet-5-5 high)',
-  t4_replacement: 'Pool B (codex gpt-6-astra xhigh) -> Pool C (claude-opus-5-5 high | claude-sonnet-5-5 high)',
+  t3_replacement: 'Pool B (codex gpt-6.3-astra high) -> Pool C (claude-sonnet-5-5 high)',
+  t4_replacement: 'Pool B (codex gpt-6.3-astra xhigh) -> Pool C (claude-opus-5-5 high | claude-sonnet-5-5 high)',
 };
 
 function buildQuotaState(reserve, pct, source, budget) {
@@ -637,7 +637,7 @@ function hookFragment(input = {}, repoRoot) {
     keys.push('reserve');
     msgs.push(
       `🚨 ZERO-GEMINI RESERVE ACTIVE (source=${applied.source}, metered Gemini remaining=${rem}% | 5h used ${fmtK(w5.used_tokens)}/${fmtK(w5.budget_tokens || 0)}). ` +
-        'MANDATORY: do NOT call invoke_subagent or swarm with ANY Gemini model (Carbon/Neon/Hydrogen/Argon/3.8 Flash, incl. Orchestrator & Model "inherit"/"flash"/"pro"). ' +
+        'MANDATORY: do NOT call invoke_subagent or swarm with ANY Gemini model (Carbon/Neon/Helium/Hydrogen/Argon/3.8 Flash, incl. Orchestrator & Model "inherit"/"flash"/"pro"). ' +
         'Route ALL hands-on work via external pools: T1 `bash .agents/scripts/frontier-orchestrate.sh --tier flash`, T2 `--tier ui`, T3 `--tier backend`, T4 `--tier deep` (Pools B/C; DeepSeek is manual-only). ' +
         'Keep parent turns minimal (1-step pass-through, no large reads/greps in parent context). ' +
         (onGemini

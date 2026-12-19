@@ -6,7 +6,7 @@
 #   Dynamic per-tier cascades from `model-routing.json` (`review_cascades.<tier>.cascade`):
 #   - R1 (`gpt-6.1-terra med` -> `claude-sonnet-5-5 med`)
 #   - R2 (`gpt-6.1-sol high` -> `claude-sonnet-5-5 high`)
-#   - R3 (**Pool C `claude-opus-5-5 high` primary** -> Pool B `gpt-6-astra high`)
+#   - R3 (**Pool C `claude-opus-5-5 high` primary** -> Pool B `gpt-6.3-astra high`)
 #   - Pool D (OpenCode / DeepSeek) is MANUAL-ONLY and excluded from automated review gates.
 #   - Stateful Round-2+ Delta Resume (`codex -s read-only -C ... exec resume`) when Round 1 ran on Pool B
 #   - Shared persistent pool cooldown cache (`~/.gemini/cache/pool-cooldowns.json`)

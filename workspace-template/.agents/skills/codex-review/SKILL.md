@@ -13,12 +13,12 @@ Full rules: `.agents/rules/40-codex-integration.md`. Antigravity is the **SINGLE
 **DeepSeek (`Pool D` / `opencode` / `stage0-precheck.sh`) is MANUAL-ONLY** — NEVER invoke it automatically.
 
 ## A. Deep Debugging / Root-Cause Analysis (`codex-rca.sh`)
-1. Collect concrete evidence first (logs, failing request, stack trace) into `/tmp/rca-logs.txt` (use Pool 0 bots or a `T1` Explorer on `Gemini 4 Hydrogen Low`; NEVER `Gemini 3.8 Flash` outside `browser`).
-2. Run the evidence-first automated Multi-CLI RCA cascade (`Codex gpt-6-astra xhigh` → `Claude claude-sonnet-5-5 high` [bounded `16` turns; `--opus` opt-in] → exit `2`):
+1. Collect concrete evidence first (logs, failing request, stack trace) into `/tmp/rca-logs.txt` (use Pool 0 bots or a `T1` Explorer on `Gemini Helium Low`; NEVER `Gemini 3.8 Flash` outside `browser`).
+2. Run the evidence-first automated Multi-CLI RCA cascade (`Codex gpt-6.3-astra xhigh` → `Claude claude-sonnet-5-5 high` [bounded `16` turns; `--opus` opt-in] → exit `2`):
    ```bash
    bash .agents/scripts/codex-rca.sh -a /tmp/rca-logs.txt "Περιγραφή συμπτώματος, πότε ξεκίνησε, τι αλλάξαμε"
    ```
-3. Announce clearly to the user in Greek which model & effort level is running (e.g. `"Ανάθεση RCA στο Codex (gpt-6-astra, effort xhigh)"` or `"Claude Sonnet 5.5 (effort high)"`).
+3. Announce clearly to the user in Greek which model & effort level is running (e.g. `"Ανάθεση RCA στο Codex (gpt-6.3-astra, effort xhigh)"` or `"Claude Sonnet 5.5 (effort high)"`).
 4. Read `.agent-reports/codex/rca-latest.md` and **verify** every cited `path:line` before coding.
 5. Exit `2` (Codex + Claude both rate-limited/unavailable) → spawn **Gemini 4 Carbon** (`High` thinking level) or **Gemini 4 Neon** (`XHigh` thinking level) subagent with the saved `rca-*.prompt.md`.
 
@@ -28,10 +28,10 @@ git add <explicit code paths>                       # NEVER git add -A / . / com
 bash .agents/scripts/run-codex-review-gate.sh       # Auto-tiers R1/R2/R3; R3=Claude Opus 5.5 -> Codex; R1/R2=Codex -> Claude
 cat .agent-reports/codex/review-latest.md
 ```
-- **Automatic Tiering & Per-Tier Cascades (`schema_version: 2026.11.7`, zero auto-DeepSeek)**:
-  - `R1` (`<60` LOC UI/test/config): `Codex gpt-6.1-terra (med)` → `Claude claude-sonnet-5-5 (med)` → Pool A fallback: `Gemini 4 Hydrogen (Medium)`.
+- **Automatic Tiering & Per-Tier Cascades (`schema_version: 2026.12.2`, zero auto-DeepSeek)**:
+  - `R1` (`<60` LOC UI/test/config): `Codex gpt-6.1-terra (med)` → `Claude claude-sonnet-5-5 (med)` → Pool A fallback: `Gemini Helium (Medium)`.
   - `R2` (`<350` LOC standard CRUD/backend): `Codex gpt-6.1-sol (high)` → `Claude claude-sonnet-5-5 (high)` → Pool A fallback: `Gemini 4 Neon (High)`.
-  - `R3` (`>=350` LOC or critical concurrency, auth, crypto, security, or enforcement paths): **`Claude claude-opus-5-5 (high)` primary** (`claude-sonnet-5-5 high` fallback, bounded `16` turns) → **`Codex gpt-6-astra (high)`** → Pool A fallback: `Gemini 4 Carbon (High)` / `Gemini 4 Neon (XHigh)` / `Gemini 4 Argon (High)`.
+  - `R3` (`>=350` LOC or critical concurrency, auth, crypto, security, or enforcement paths): **`Claude claude-opus-5-5 (high)` primary** (`claude-sonnet-5-5 high` fallback, bounded `16` turns) → **`Codex gpt-6.3-astra (high)`** → Pool A fallback: `Gemini 4 Carbon (High)` / `Gemini 4 Neon (XHigh)` / `Gemini 4 Argon (High)`.
 - **Rate-Limit Cooldown Cache**: Shared persistent cache in `~/.gemini/cache/pool-cooldowns.json` (`60s–21600s` clamp) skips cooled-down pools across `run-codex-review-gate.sh`, `codex-rca.sh`, `frontier-orchestrate.sh`, and `preflight.sh` (`⏳`). Override with `AGY_IGNORE_COOLDOWN=1`.
 - **Exit 1 (`FAIL`)**: Fix every `CRITICAL`/`HIGH` (and any `OWASP FAIL`), re-stage explicit paths, and re-run `run-codex-review-gate.sh`. On Round 2+, if Round 1 ran on Codex (`R1`/`R2` or `R3` failover), it **automatically resumes** the prior Codex thread (`codex -s read-only -C ... exec resume`) sending only the interdiff; if Round 1 ran on Claude, Round 2 embeds previous blocking findings & interdiff in the prompt!
 - **Exit 2 (`SKIPPED_RATE_LIMIT` — ONLY after Codex + Claude are both unavailable/rate-limited)**:

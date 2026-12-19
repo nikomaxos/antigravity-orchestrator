@@ -12,6 +12,7 @@ set -euo pipefail
 
 QUIET=0
 FORCE=0
+SKIP_CLI_UPGRADE="${AGY_SKIP_CLI_UPGRADE:-0}"
 REGISTER_WS=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -21,6 +22,10 @@ while [ $# -gt 0 ]; do
       ;;
     -f|--force)
       FORCE=1
+      shift
+      ;;
+    --skip-cli-upgrade)
+      SKIP_CLI_UPGRADE=1
       shift
       ;;
     -w|--workspace)
@@ -310,6 +315,22 @@ if [ -d "${REPO_DIR}/bin" ]; then
   done
   if [ -x "${USER_HOME}/.local/bin/logos-switch" ]; then
     "${USER_HOME}/.local/bin/logos-switch" apply >/dev/null 2>&1 || true
+  fi
+fi
+
+# Auto-upgrade external frontier CLIs (codex, claude, opencode) to @latest
+if [ "$SKIP_CLI_UPGRADE" -eq 0 ] && [ "${AGY_SKIP_CLI_UPGRADE:-0}" != "1" ]; then
+  ORCH_MCP_UPGRADE="${CONFIG_DIR}/plugins/agy-orchestrator/bin/agy-orchestrator-mcp.js"
+  [ ! -f "$ORCH_MCP_UPGRADE" ] && ORCH_MCP_UPGRADE="${REPO_DIR}/global/gemini/config/plugins/agy-orchestrator/bin/agy-orchestrator-mcp.js"
+  if [ -f "$ORCH_MCP_UPGRADE" ] && command -v node >/dev/null 2>&1; then
+    if [ "$QUIET" -eq 1 ]; then
+      node "$ORCH_MCP_UPGRADE" --upgrade-clis --detach >/dev/null 2>&1 || true
+    else
+      log "🤖 Checking external frontier CLIs (codex, claude, opencode) for @latest updates..."
+      node "$ORCH_MCP_UPGRADE" --upgrade-clis || true
+    fi
+  elif [ "$QUIET" -eq 0 ] && [ -x "${USER_HOME}/.local/bin/agy-setup-clis" ]; then
+    "${USER_HOME}/.local/bin/agy-setup-clis" --upgrade || true
   fi
 fi
 

@@ -3,7 +3,7 @@
 # Cross-Model Deep RCA (`codex-rca.sh`) — Read-Only Multi-CLI Cascade
 # =============================================================================
 # Cascade order (auto mode):
-#   1. Pool B: OpenAI Codex CLI (`gpt-6-astra`, effort `xhigh`, skips if in cooldown)
+#   1. Pool B: OpenAI Codex CLI (`gpt-6.3-astra`, effort `xhigh`, skips if in cooldown)
 #   2. Pool C: Anthropic Claude Code CLI (`claude-sonnet-5-5` high bounded, `--opus` opt-in)
 #   3. Pool A: Exit 2 -> spawn internal `Gemini 4 Carbon High` / `Neon XHigh` subagent
 # NOTE: Pool D (OpenCode / DeepSeek) is MANUAL-ONLY and NEVER invoked in `auto` mode.

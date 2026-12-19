@@ -11,7 +11,7 @@ description: >-
 # OpenCode + DeepSeek CLI Skill (`/opencode` — STRICTLY MANUAL-ONLY)
 
 > [!IMPORTANT]
-> **Manual-Only Policy (`schema_version: 2026.11.7`)**: Pool D (OpenCode + DeepSeek) is completely excluded from all automatic orchestration cascades, review gates, RCA auto-mode, and `<10%` reserve mode. Run this skill **ONLY** when the user explicitly triggers `/opencode` or asks for DeepSeek manually.
+> **Manual-Only Policy (`schema_version: 2026.12.2`)**: Pool D (OpenCode + DeepSeek) is completely excluded from all automatic orchestration cascades, review gates, RCA auto-mode, and `<10%` reserve mode. Run this skill **ONLY** when the user explicitly triggers `/opencode` or asks for DeepSeek manually.
 
 Loads `DEEPSEEK_API_KEY` from `~/.config/llm-council/secrets.env` (never printed) and runs `opencode` in strict read-only auditor mode (`--agent readonly-auditor`) inside protected workspaces.
 

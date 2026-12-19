@@ -52,8 +52,8 @@ build_json() {
       source: $src,
       t1_replacement: "Pool C (claude-sonnet-5-5 low) -> Pool B (codex gpt-6-luna low)",
       t2_replacement: "Pool C (claude-sonnet-5-5 med) -> Pool B (codex gpt-6.1-terra med)",
-      t3_replacement: "Pool B (codex gpt-6.1-sol high) -> Pool C (claude-sonnet-5-5 high)",
-      t4_replacement: "Pool B (codex gpt-6-astra xhigh) -> Pool C (claude-opus-5-5 high | claude-sonnet-5-5 high)",
+      t3_replacement: "Pool B (codex gpt-6.3-astra high) -> Pool C (claude-sonnet-5-5 high)",
+      t4_replacement: "Pool B (codex gpt-6.3-astra xhigh) -> Pool C (claude-opus-5-5 high | claude-sonnet-5-5 high)",
       updated_at: $ts
     }'
 }
@@ -79,7 +79,7 @@ case "$MODE" in
       exit 1
     fi
     write_state_atomic "true" "$PCT"
-    echo "🚨 GEMINI RESERVE PASS-THROUGH MODE ACTIVATED (Remaining=${PCT}% < ${THRESHOLD_PCT}%). ALL Gemini models (including Carbon, Neon, Hydrogen, Argon & 3.8 Flash) are replaced by Pools B/C."
+    echo "🚨 GEMINI RESERVE PASS-THROUGH MODE ACTIVATED (Remaining=${PCT}% < ${THRESHOLD_PCT}%). ALL Gemini models (including Carbon, Neon, Helium, Hydrogen, Argon & 3.8 Flash) are replaced by Pools B/C."
     ;;
   --set-normal)
     PCT="${2:-100}"

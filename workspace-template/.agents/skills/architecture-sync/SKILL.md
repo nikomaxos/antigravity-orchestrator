@@ -25,8 +25,8 @@ When `/architecture-sync` is triggered, follow these exact steps:
 
 ### Fast Path via `agy-orchestrator` MCP (Preferred inside Antigravity)
 - If the user wants to inspect or configure architecture/models/skills/quota from the UI, call `orchestrator_open_ui` (opens **AGY Orchestrator** in Side Pane / Sidebar / Inline).
-- To run a fast local sync + check fleet status:
-  1. Call `agy_local_arch_sync` (runs `agy-arch-sync` / `agy-arch-sync.ps1` and checks LS + Gatekeeper `18099`).
+- To run a fast local sync + upgrade external CLIs (`codex`, `claude`, `opencode`) + check fleet status:
+  1. Call `agy_local_arch_sync` (runs `agy-arch-sync` / `agy-arch-sync.ps1`, automatically checks and upgrades installed CLIs to `@latest`, and probes LS + Gatekeeper `18099`).
   2. Optionally call `agy_fleet_status` (or `agy_fleet_push_sync` if the user asked to broadcast to all nodes).
 - If the MCP tool is unavailable or the user requests CLI sync, follow Steps 1–2 below.
 
@@ -54,7 +54,7 @@ Detect the OS using `<user_information>` or by running a fast detection check:
    git -C "$REPO" pull --ff-only 2>/dev/null || (git -C "$REPO" fetch origin main && git -C "$REPO" merge --ff-only origin/main) || true
    NEW_SHA=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo "$OLD_SHA")
    ```
-4. Run the architecture synchronizer, passing current workspace to register and sync (automatically replaces plugin binaries safely, reapplies skill toggles, and hot-reloads active plugin MCP servers when `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN` are present):
+4. Run the architecture synchronizer, passing current workspace to register and sync (automatically replaces plugin binaries safely, reapplies skill toggles, upgrades installed external CLIs `codex` / `claude` / `opencode` to `@latest`, and hot-reloads active plugin MCP servers when `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN` are present; pass `--skip-cli-upgrade` to skip CLI updates):
    ```bash
    bash "$REPO/bin/agy-arch-sync" --workspace "$PWD"
    ```
@@ -103,7 +103,8 @@ Always respond to the user in Greek with a structured status table (and remind t
 |---|---|
 | 🖥️ **Λειτουργικό Σύστημα** | `Linux` / `Windows` |
 | 🔄 **Έκδοση Orchestrator (Git)** | `<old_sha> -> <new_sha>` (ή `Ήδη ενημερωμένο στο <sha>`) |
-| 🎛️ **Μητρώο Μοντέλων** | `schema_version: 2026.11.7` (`updated_at: ...`) |
+| 🎛️ **Μητρώο Μοντέλων** | `schema_version: 2026.12.2` (`updated_at: ...`) |
+| 🤖 **Εξωτερικά CLIs** | `codex` (...) · `claude` (...) · `opencode` (...) |
 | 🔌 **MCP Plugins** | `agy-orchestrator` / `agy-logos` / `agy-kanban` (Hot-Reload via `RefreshMcpServers`) |
 | 📁 **Συγχρονισμένο Workspace** | `<τρέχον μονοπάτι workspace>` |
 | 🛡️ **Gatekeeper Daemon** | `127.0.0.1:18099` (Κατάσταση: `Healthy / Active`) |

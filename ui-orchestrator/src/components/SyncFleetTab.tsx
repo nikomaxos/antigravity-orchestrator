@@ -12,17 +12,28 @@ interface Props {
 export const SyncFleetTab: React.FC<Props> = ({ state, busy, onAction, callTool, onStateUpdated }) => {
   const [syncLog, setSyncLog] = useState<string>('');
   const [selectedWs, setSelectedWs] = useState<string>('');
+  const [autoUpgradeClis, setAutoUpgradeClis] = useState<boolean>(true);
 
   const runSync = (mode: 'local' | 'force_local' | 'fleet_push' | 'local_and_fleet', label: string) =>
     onAction(label, async () => {
       const res = await callTool('app_run_sync', {
         mode,
+        skipCliUpgrade: !autoUpgradeClis,
         ...(selectedWs ? { workspacePath: selectedWs } : {}),
       });
       if (res.log) setSyncLog(String(res.log));
       if (res.state) onStateUpdated(res.state as DashboardState);
     });
 
+  const upgradeAllClis = () =>
+    onAction('Αναβάθμιση Εξωτερικών CLIs (@latest)', async () => {
+      const res = await callTool('app_upgrade_clis', {});
+      if (res.output) setSyncLog(String(res.output));
+      if (res.state) onStateUpdated(res.state as DashboardState);
+    });
+
+  const cliPools = Object.values(state.clis?.pools || {});
+  const updatesPending = cliPools.filter((c) => c.updateAvailable).length;
   const nodes = state.fleet?.nodes || [];
   const mirrors = state.mirrors?.mirrors || [];
 
@@ -33,7 +44,7 @@ export const SyncFleetTab: React.FC<Props> = ({ state, busy, onAction, callTool,
           <div>
             <div className="card-title">🔄 Συγχρονισμός Αρχιτεκτονικής &amp; Fleet Broadcast</div>
             <div className="muted">
-              Εκτέλεση <span className="mono">agy-arch-sync</span> τοπικά ή άμεσο SSE Push σε όλους τους σταθμούς εργασίας
+              Εκτέλεση <span className="mono">agy-arch-sync</span> τοπικά (με αυτόματη αναβάθμιση CLIs) ή άμεσο SSE Push
             </div>
           </div>
           <div className="row-start">
@@ -49,11 +60,22 @@ export const SyncFleetTab: React.FC<Props> = ({ state, busy, onAction, callTool,
                 </option>
               ))}
             </select>
+            <label className="row-start" style={{ fontSize: '12px', gap: '4px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={autoUpgradeClis}
+                onChange={(e) => setAutoUpgradeClis(e.target.checked)}
+              />
+              <span>Αυτόματη αναβάθμιση CLIs (@latest)</span>
+            </label>
             <button className="primary" disabled={busy} onClick={() => runSync('local', 'Τοπικός Συγχρονισμός')}>
               ▶ Τοπικό Sync
             </button>
             <button disabled={busy} onClick={() => runSync('force_local', 'Force Sync')}>
               ⚡ Force Sync
+            </button>
+            <button disabled={busy} onClick={upgradeAllClis} title="Έλεγχος & αναβάθμιση codex, claude, opencode">
+              ⬆️ Αναβάθμιση CLIs{updatesPending > 0 ? ` (${updatesPending})` : ''}
             </button>
             <button
               disabled={busy || !state.fleet?.configured}
@@ -91,6 +113,16 @@ export const SyncFleetTab: React.FC<Props> = ({ state, busy, onAction, callTool,
           <span className={`pill ${state.mirrors.aligned ? 'ok' : 'bad'}`}>
             🪞 Mirrors: {state.mirrors.aligned ? `${state.mirrors.mirrorCount}/${state.mirrors.mirrorCount} IDENTICAL` : `DRIFT (${state.mirrors.uniqueHashes} hashes)`}
           </span>
+          {cliPools.map((c) => (
+            <span
+              key={c.id}
+              className={`pill ${!c.installed ? 'bad' : c.updateAvailable ? 'warn' : 'ok'}`}
+              title={c.latestVersion ? `Installed: ${c.installedSemver || c.version} | Latest: ${c.latestVersion}` : c.version}
+            >
+              🤖 {c.cli}: {c.installedSemver || (c.installed ? 'OK' : 'MISSING')}
+              {c.updateAvailable && c.latestVersion ? ` → ${c.latestVersion}` : ''}
+            </span>
+          ))}
         </div>
 
         {syncLog && (
