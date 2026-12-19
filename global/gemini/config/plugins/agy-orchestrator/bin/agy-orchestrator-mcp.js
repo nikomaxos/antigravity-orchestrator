@@ -196,14 +196,43 @@ function sha256File(filePath) {
   }
 }
 
+function wrapWinBatchCommand(cmd, args = []) {
+  const quoteArg = (raw) => {
+    const s = String(raw ?? '');
+    if (/[\r\n\0]/.test(s)) {
+      throw new Error('Invalid control character in Windows batch command argument.');
+    }
+    const escaped = s.replace(/%/g, '%%');
+    if (escaped.length === 0 || /[ \t"&|<>^()]/.test(escaped)) {
+      return `"${escaped.replace(/"/g, '""')}"`;
+    }
+    return escaped;
+  };
+  const commandLine = [quoteArg(cmd), ...args.map(quoteArg)].join(' ');
+  return {
+    file: process.env.ComSpec || process.env.COMSPEC || 'cmd.exe',
+    args: ['/d', '/s', '/c', `"${commandLine}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
+function resolveExecTarget(cmd, args = [], platformIsWin = isWin) {
+  if (platformIsWin && /\.(cmd|bat)$/i.test(String(cmd || ''))) {
+    return wrapWinBatchCommand(cmd, args);
+  }
+  return { file: cmd, args, windowsVerbatimArguments: false };
+}
+
 function execSafeSync(cmd, args, { cwd, timeoutMs = 5000, env } = {}) {
   try {
-    const stdout = execFileSync(cmd, args, {
+    const target = resolveExecTarget(cmd, args);
+    const stdout = execFileSync(target.file, target.args, {
       cwd,
       timeout: timeoutMs,
       encoding: 'utf8',
       shell: false,
       windowsHide: true,
+      windowsVerbatimArguments: target.windowsVerbatimArguments,
       env: env || process.env,
       maxBuffer: 4 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -221,15 +250,27 @@ function execSafeSync(cmd, args, { cwd, timeoutMs = 5000, env } = {}) {
 
 function execSafeAsync(cmd, args, { cwd, timeoutMs = 45000, env } = {}) {
   return new Promise((resolve) => {
+    let target;
+    try {
+      target = resolveExecTarget(cmd, args);
+    } catch (err) {
+      return resolve({
+        ok: false,
+        code: 1,
+        stdout: '',
+        stderr: String(err?.message || err || 'invalid_command'),
+      });
+    }
     execFile(
-      cmd,
-      args,
+      target.file,
+      target.args,
       {
         cwd,
         timeout: timeoutMs,
         encoding: 'utf8',
         shell: false,
         windowsHide: true,
+        windowsVerbatimArguments: target.windowsVerbatimArguments,
         env: env || process.env,
         maxBuffer: 6 * 1024 * 1024,
       },
@@ -1425,14 +1466,31 @@ let cachedLatestVersions = null;
 let cachedLatestAt = 0;
 
 function buildCliEnv() {
-  const extraPath = [
+  const existingPath = isWin ? process.env.PATH || process.env.Path || '' : process.env.PATH || '';
+  const extraDirs = [
     path.join(USER_HOME, '.local', 'share', 'mise', 'shims'),
     path.join(USER_HOME, '.local', 'bin'),
     path.join(USER_HOME, '.opencode', 'bin'),
     path.join(USER_HOME, '.npm-global', 'bin'),
-    process.env.PATH || '',
-  ].join(path.delimiter);
-  return { ...process.env, PATH: extraPath };
+  ];
+  if (isWin) {
+    extraDirs.push(
+      process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : path.join(USER_HOME, 'AppData', 'Roaming', 'npm'),
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'claude') : null,
+      path.join(USER_HOME, '.claude', 'bin')
+    );
+  }
+  const extraPath = [...extraDirs.filter(Boolean), existingPath].filter(Boolean).join(path.delimiter);
+  const env = { ...process.env };
+  if (isWin) {
+    for (const key of Object.keys(env)) {
+      if (key.toLowerCase() === 'path') delete env[key];
+    }
+    env.Path = extraPath;
+  } else {
+    env.PATH = extraPath;
+  }
+  return env;
 }
 
 function extractSemver(raw) {
@@ -1467,12 +1525,31 @@ function isNpmManagedBinary(binPath) {
     resolved = fs.realpathSync(binPath);
   } catch {}
   const check = `${binPath}\n${resolved}`.replace(/\\/g, '/').toLowerCase();
-  return (
+  if (
     check.includes('/node_modules/') ||
     check.includes('/.npm-global/') ||
     check.includes('/npm-global/') ||
     check.includes('/appdata/roaming/npm/')
-  );
+  ) {
+    return true;
+  }
+  if (/\.(cmd|bat|ps1)$/i.test(binPath)) {
+    let fd = null;
+    try {
+      fd = fs.openSync(binPath, 'r');
+      const buf = Buffer.alloc(2048);
+      const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+      const snippet = buf.subarray(0, bytesRead).toString('utf8');
+      if (/node_modules[\\/]/i.test(snippet)) return true;
+    } catch {} finally {
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd);
+        } catch {}
+      }
+    }
+  }
+  return false;
 }
 
 async function fetchNpmLatestVersion(pkgName, timeoutMs = 4000) {
@@ -1507,6 +1584,90 @@ function readLastUpgradeSummary(paths) {
   return res.ok && res.data && typeof res.data === 'object' ? res.data : null;
 }
 
+const WIN_EXEC_EXTS = ['.exe', '.com', '.cmd', '.bat'];
+const WIN_EXEC_RANK = { '.exe': 0, '.com': 1, '.cmd': 2, '.bat': 3 };
+
+function selectWindowsExecutable(candidates, fsExists = fs.existsSync) {
+  const list = (Array.isArray(candidates) ? candidates : [])
+    .map((c) => String(c || '').trim())
+    .filter(Boolean);
+  let best = '';
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const cand of list) {
+    const ext = path.win32.extname(cand).toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(WIN_EXEC_RANK, ext) && fsExists(cand)) {
+      const rank = WIN_EXEC_RANK[ext];
+      if (rank < bestRank) {
+        best = cand;
+        bestRank = rank;
+      }
+    }
+  }
+  if (best) return best;
+  for (const cand of list) {
+    const ext = path.win32.extname(cand);
+    if (ext === '') {
+      for (const winExt of WIN_EXEC_EXTS) {
+        const expanded = `${cand}${winExt}`;
+        if (fsExists(expanded)) return expanded;
+      }
+    }
+  }
+  return '';
+}
+
+function firstNonEmptyLine(text) {
+  return (
+    String(text || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find(Boolean) || ''
+  );
+}
+
+function extractSafeVersionLine(res) {
+  const outLine = firstNonEmptyLine(res?.stdout);
+  const errLine = firstNonEmptyLine(res?.stderr);
+  if (res?.ok) return outLine || errLine;
+  const candidate = outLine || errLine;
+  if (!candidate) return '';
+  if (/^spawn\s+|\b(ENOENT|EINVAL|EACCES)\b/i.test(candidate)) return '';
+  return extractSemver(candidate) ? candidate : '';
+}
+
+function resolveCliBinary(cmd, env) {
+  if (!isWin) {
+    const res = execSafeSync('which', [cmd], { env, timeoutMs: 2500 });
+    return res.ok ? firstNonEmptyLine(res.stdout) : '';
+  }
+  const whereRes = execSafeSync('where.exe', [cmd], { env, timeoutMs: 2500 });
+  const whereLines = whereRes.ok
+    ? whereRes.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+    : [];
+  const fromWhere = selectWindowsExecutable(whereLines);
+  if (fromWhere) return fromWhere;
+
+  const fallbackDirs = [
+    path.join(USER_HOME, '.local', 'bin'),
+    process.env.APPDATA ? path.join(process.env.APPDATA, 'npm') : path.join(USER_HOME, 'AppData', 'Roaming', 'npm'),
+    path.join(USER_HOME, '.opencode', 'bin'),
+    path.join(USER_HOME, '.npm-global'),
+    path.join(USER_HOME, '.npm-global', 'bin'),
+    path.join(USER_HOME, '.claude', 'bin'),
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'claude') : null,
+  ].filter(Boolean);
+  const fallbackCandidates = [];
+  for (const dir of fallbackDirs) {
+    for (const ext of WIN_EXEC_EXTS) {
+      fallbackCandidates.push(path.join(dir, `${cmd}${ext}`));
+    }
+  }
+  return selectWindowsExecutable(fallbackCandidates);
+}
+
 async function probeExternalClis(deepAuthCheck = false, options = {}) {
   const includeLatest = options?.includeLatest !== false;
   const refreshLatest = Boolean(options?.refreshLatest);
@@ -1516,10 +1677,7 @@ async function probeExternalClis(deepAuthCheck = false, options = {}) {
   const env = buildCliEnv();
   const paths = resolvePaths();
 
-  const whichBin = (cmd) => {
-    const res = execSafeSync(isWin ? 'where.exe' : 'which', [cmd], { env, timeoutMs: 2500 });
-    return res.ok ? res.stdout.split(/\r?\n/)[0].trim() : '';
-  };
+  const whichBin = (cmd) => resolveCliBinary(cmd, env);
 
   const codexBin = whichBin('codex');
   const claudeBin = whichBin('claude');
@@ -1527,8 +1685,8 @@ async function probeExternalClis(deepAuthCheck = false, options = {}) {
 
   const getVersion = async (bin, args = ['--version']) => {
     if (!bin) return '';
-    const r = await execSafeAsync(bin, args, { env, timeoutMs: 3500 });
-    return (r.stdout || r.stderr || '').split(/\r?\n/)[0].trim();
+    const r = await execSafeAsync(bin, args, { env, timeoutMs: 4500 });
+    return extractSafeVersionLine(r);
   };
 
   const [codexVer, claudeVer, opencodeVer, latestMap] = await Promise.all([
@@ -1709,7 +1867,7 @@ async function upgradeExternalClis(paths, { targets = ['codex', 'claude', 'openc
     for (const cliKey of validTargets) {
       const spec = CLI_SPECS[cliKey];
       const pool = beforeClis.pools[spec.id];
-      const beforeVer = pool?.installedSemver || pool?.version || '';
+      const beforeVer = pool?.installedSemver || extractSemver(pool?.version) || '';
       const latestVer = pool?.latestVersion || null;
 
       if (!pool?.installed || !pool?.path) {
@@ -1740,7 +1898,7 @@ async function upgradeExternalClis(paths, { targets = ['codex', 'claude', 'openc
         continue;
       }
 
-      if (!force && latestVer && !pool.updateAvailable) {
+      if (!force && latestVer && beforeVer && !pool.updateAvailable) {
         results.push({
           cli: cliKey,
           status: 'up_to_date',
@@ -1782,8 +1940,9 @@ async function upgradeExternalClis(paths, { targets = ['codex', 'claude', 'openc
         });
       }
 
-      const verAfterRes = await execSafeAsync(pool.path, ['--version'], { env, timeoutMs: 4000 });
-      const rawAfter = (verAfterRes.stdout || verAfterRes.stderr || '').split(/\r?\n/)[0].trim();
+      const resolvedAfterBin = resolveCliBinary(cliKey, env) || pool.path;
+      const verAfterRes = await execSafeAsync(resolvedAfterBin, ['--version'], { env, timeoutMs: 4500 });
+      const rawAfter = extractSafeVersionLine(verAfterRes);
       const afterVer = extractSemver(rawAfter) || beforeVer;
       const changed = Boolean(beforeVer && afterVer && beforeVer !== afterVer);
       const status = !execRes.ok ? 'failed' : changed ? 'upgraded' : 'up_to_date';
@@ -4176,6 +4335,40 @@ if (process.argv.includes('--upgrade-clis')) {
     if (!quiet) process.stderr.write(`  ⚠️  CLI auto-upgrade warning: ${err.message}\n`);
     process.exit(0);
   });
+} else if (process.argv.includes('--test-win-cli-helpers')) {
+  const assert = require('assert');
+  assert.strictEqual(
+    selectWindowsExecutable(['C:\\Users\\parda\\.local\\bin\\codex', 'C:\\Users\\parda\\.local\\bin\\codex.cmd'], () => true),
+    'C:\\Users\\parda\\.local\\bin\\codex.cmd'
+  );
+  assert.strictEqual(
+    selectWindowsExecutable(['C:\\Users\\parda\\.local\\bin\\claude'], (p) => p.endsWith('.exe')),
+    'C:\\Users\\parda\\.local\\bin\\claude.exe'
+  );
+  assert.strictEqual(
+    selectWindowsExecutable(['C:\\Users\\parda\\.local\\bin\\codex'], () => false),
+    ''
+  );
+  const wrapped = wrapWinBatchCommand('C:\\Program Files\\nodejs\\npm.cmd', ['install', '-g', '@openai/codex@latest']);
+  assert.deepStrictEqual(wrapped.args, ['/d', '/s', '/c', '""C:\\Program Files\\nodejs\\npm.cmd" install -g @openai/codex@latest"']);
+  assert.strictEqual(wrapped.windowsVerbatimArguments, true);
+  const wrappedPct = wrapWinBatchCommand('C:\\bin\\tool.cmd', ['%PATH%']);
+  assert.strictEqual(wrappedPct.args[3].includes('%%PATH%%'), true);
+  assert.throws(() => wrapWinBatchCommand('C:\\bin\\tool.cmd', ['bad\narg']));
+  assert.strictEqual(
+    extractSafeVersionLine({ ok: false, stdout: '', stderr: 'spawn C:\\Users\\parda\\.local\\bin\\codex ENOENT' }),
+    ''
+  );
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-win-cmd-test-'));
+  try {
+    const fakeCmd = path.join(tmpDir, 'codex.cmd');
+    fs.writeFileSync(fakeCmd, '@ECHO off\r\n"%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n', 'utf8');
+    assert.strictEqual(isNpmManagedBinary(fakeCmd), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  process.stdout.write('WIN_CLI_HELPERS_OK\n');
+  process.exit(0);
 } else {
 
 function sendResponse(msg) {

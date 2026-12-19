@@ -368,6 +368,34 @@ try {
   assert.ok(!delRes.result.isError);
   assert.equal(fs.existsSync(path.join(vaultRoot, 'custom-qa-skill')), false);
 
+  // 15. Windows CLI shim resolution, batch quoting & broken CLI version probe hygiene
+  const winHelperOut = execFileSync(process.execPath, [mcpScript, '--test-win-cli-helpers'], { encoding: 'utf8' });
+  assert.ok(winHelperOut.includes('WIN_CLI_HELPERS_OK'), 'Windows CLI helper self-tests must pass');
+
+  const fakeCliHome = path.join(tmpRoot, 'fake-cli-home');
+  const fakeCliBin = path.join(fakeCliHome, '.local', 'bin');
+  fs.mkdirSync(fakeCliBin, { recursive: true });
+  const fakeCodex = path.join(fakeCliBin, 'codex');
+  fs.writeFileSync(fakeCodex, '#!/bin/sh\necho "spawn fake ENOENT" >&2\nexit 1\n', 'utf8');
+  fs.chmodSync(fakeCodex, 0o755);
+  const brokenCliOut = execFileSync(
+    process.execPath,
+    [mcpScript, '--upgrade-clis', '--json', '--targets=codex'],
+    {
+      encoding: 'utf8',
+      env: {
+        ...env,
+        HOME: fakeCliHome,
+        PATH: `${fakeCliBin}${path.delimiter}${process.env.PATH || ''}`,
+        AGY_SKIP_CLI_NETWORK_CHECK: '1',
+      },
+    }
+  );
+  const brokenSummary = JSON.parse(brokenCliOut);
+  assert.equal(brokenSummary.results[0].cli, 'codex');
+  assert.equal(brokenSummary.results[0].beforeVersion, '', 'Failed CLI stderr must not leak into beforeVersion');
+  assert.equal(brokenSummary.results[0].message.includes('ENOENT'), false, 'Message must not leak ENOENT');
+
   console.log('ALL_ORCHESTRATOR_MCP_TESTS_PASSED');
 } finally {
   proc.kill();
